@@ -36,12 +36,26 @@ int main() {
             for (int i = 0; i < 16; i++) {
                 auto p = live::makePose(m, 4, i + .2f, .5f, .2f);
                 rig.renderPose(px, k, p, i + .2f, 96, 60, true, 224);
+                unsigned antialiased = 0;
                 for (auto v : px) {
                     unsigned a = v >> 24;
                     assert((v & 255) <= a && ((v >> 8) & 255) <= a && ((v >> 16) & 255) <= a);
+                    // Ignore the uniform 40/255 ground shadow.
+                    antialiased += (a > 40 && a < 255);
                 }
+                assert(antialiased > 200);
                 frames++;
             }
+    // Constant areas stay exact; a single opaque neighbor on transparent
+    // background contributes its premultiplied color as well as its alpha.
+    static unsigned patch[live::Rig::N * 2 + 3] = {};
+    unsigned* mid = patch + live::Rig::N + 1;
+    assert(live::Rig::smoothEdge(mid) == 0);
+    mid[-1] = 0xffff8040;
+    assert(live::Rig::smoothEdge(mid) == 0x20201008);
+    for (auto& v : patch)
+        v = 0xff347a80;
+    assert(live::Rig::smoothEdge(mid) == 0xff347a80);
     // Resampling is premultiplied-alpha safe and clips correctly across screens.
     using namespace compositor;
     for (int sz : {84, 112, 168, 224, 280, 336}) {

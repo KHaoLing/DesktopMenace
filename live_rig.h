@@ -251,6 +251,41 @@ struct Rig {
         return a * a / 900 + b * b / 20.25f < 1 ? 0x28040304u : 0;
     }
 
+    // Resolve the large raster with a one-pixel cross filter. Filtering all
+    // premultiplied channels together preserves RGB <= alpha at the silhouette
+    // and softens internal steps (eyes, markings) without changing flat fills.
+    static unsigned smoothEdge(const unsigned* src) {
+        const unsigned c = src[0], l = src[-1], r = src[1], t = src[-N], b = src[N];
+        constexpr unsigned pair = 0x00ff00ff;
+        auto filter = [&](int shift) {
+            unsigned sum = 4 * ((c >> shift) & pair) + ((l >> shift) & pair) + ((r >> shift) & pair) +
+                           ((t >> shift) & pair) + ((b >> shift) & pair);
+            return ((sum + 0x00040004) >> 3) & pair;
+        };
+        return filter(0) | (filter(8) << 8);
+    }
+
+    void resolveLarge(unsigned* out, const Pose& pose) {
+        // sample() only reads its own color and the separate depth/ID planes.
+        // Reuse this scratch plane to avoid both an in-place blur and a 448px buffer.
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x)
+                color[y * N + x] = sample(x, y);
+        if (hissFx > .05f)
+            hissOverlay(color, pose);
+        for (int x = 0; x < N; ++x) {
+            out[x] = color[x];
+            out[N * (N - 1) + x] = color[N * (N - 1) + x];
+        }
+        for (int y = 1; y < N - 1; ++y) {
+            int row = y * N;
+            out[row] = color[row];
+            for (int x = 1; x < N - 1; ++x)
+                out[row + x] = smoothEdge(color + row + x);
+            out[row + N - 1] = color[row + N - 1];
+        }
+    }
+
     static unsigned premul(unsigned rgb, int a) {
         unsigned r = ((rgb >> 16) & 255) * a / 255, g = ((rgb >> 8) & 255) * a / 255,
                  b = (rgb & 255) * a / 255;
@@ -449,21 +484,20 @@ struct Rig {
         ell(v.head, {15.8f, 19.1f, 17.6f}, p.fur, 5, pitch({1, 0, 0}, v.headPitch), {0, 1, 0},
             pitch({0, 0, 1}, v.headPitch), 2);
         prepareOutline();
-        if (outW == 224) {
-            for (int y = 0; y < N; y++)
-                for (int x = 0; x < N; x++)
-                    out[y * N + x] = sample(x, y);
-        } else
-            for (int y = 0; y < W; y++)
-                for (int x = 0; x < W; x++) {
-                    unsigned a = sample(x * 2, y * 2), b = sample(x * 2 + 1, y * 2),
-                             c = sample(x * 2, y * 2 + 1), d = sample(x * 2 + 1, y * 2 + 1);
-                    unsigned rb = ((a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)) >> 2,
-                             ga = (((a >> 8) & 0xff00ff) + ((b >> 8) & 0xff00ff) + ((c >> 8) & 0xff00ff) +
-                                   ((d >> 8) & 0xff00ff)) >>
-                                  2;
-                    out[y * W + x] = (rb & 0xff00ff) | ((ga & 0xff00ff) << 8);
-                }
+        if (outW == N) {
+            resolveLarge(out, v);
+            return;
+        }
+        for (int y = 0; y < W; y++)
+            for (int x = 0; x < W; x++) {
+                unsigned a = sample(x * 2, y * 2), b = sample(x * 2 + 1, y * 2),
+                         c = sample(x * 2, y * 2 + 1), d = sample(x * 2 + 1, y * 2 + 1);
+                unsigned rb = ((a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)) >> 2,
+                         ga = (((a >> 8) & 0xff00ff) + ((b >> 8) & 0xff00ff) + ((c >> 8) & 0xff00ff) +
+                               ((d >> 8) & 0xff00ff)) >>
+                              2;
+                out[y * W + x] = (rb & 0xff00ff) | ((ga & 0xff00ff) << 8);
+            }
         if (hissFx > .05f)
             hissOverlay(out, v);
     }
