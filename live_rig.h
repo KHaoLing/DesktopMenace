@@ -482,10 +482,10 @@ struct Rig {
             float x=-17.f+i*6.f;
             float z=v.bodyR.z*sqrtf(maxf(0,1-x*x/(v.bodyR.x*v.bodyR.x)));
             V root=v.body+pitch({x,0,z-.8f},v.bodyPitch);
-            V tip=v.body+pitch({x-2.4f,0,z+3.0f+4.3f*s},v.bodyPitch);
+            V tip=v.body+pitch({x-2.4f,0,z+3.0f+5.6f*s},v.bodyPitch);
             float keep=i==1?1.f:sideWeight;
-            unsigned ink=premul(p.ink,(int)(235*s*keep));
-            fxStroke(out,project(root),project(tip),2.8f,ink,true);
+            unsigned ink=premul(p.ink,(int)(255*s*keep));
+            fxStroke(out,project(root),project(tip),3.6f,ink,true);
         }
         // Two compact tail ticks. Fade toward end-on views instead of
         // stacking three black strokes at the same screen location.
@@ -493,9 +493,9 @@ struct Rig {
             for (int i=0;i<2;++i) {
                 V a=v.tail[3]+(v.tail[4]-v.tail[3])*(.6f+i*.38f);
                 V b=a+V{-5.5f-i*1.8f,0,3.6f+i*2.2f};
-                V c=b+V{-2.6f,0,4.5f};
-                unsigned col=premul(0x59413d,(int)(205*s*sideWeight));
-                fxStroke(out,project(b),project(c),1.5f,col,true);
+                V c=b+V{-3.1f,0,5.8f};
+                unsigned col=premul(0x392b29,(int)(245*s*sideWeight));
+                fxStroke(out,project(b),project(c),2.35f,col,true);
             }
         }
         // Two / three small graphic warning wedges. Screen-facing shape,
@@ -504,8 +504,8 @@ struct Rig {
         for(int i=-1;i<=1;++i) {
             float keep=i==0?sideWeight:1.f;
             V a=crown+V{(float)i*6.4f+co*3.f,-8.f-(i==0?2.f:0),0};
-            V b=a+V{i*3.3f+co*1.5f,-6.5f,0};
-            fxStroke(out,b,a,2.5f,premul(0xee7e6f,(int)(235*s*keep)),false);
+            V b=a+V{i*3.3f+co*1.5f,-8.0f,0};
+            fxStroke(out,b,a,3.5f,premul(0xd43c36,(int)(255*s*keep)),false);
         }
         // No pink connected zigzags or tongue-like shapes. Three separated
         // short tapered air rays with a gap at the muzzle. Rear views fade
@@ -515,11 +515,11 @@ struct Rig {
             for(int i=-1;i<=1;++i) {
                 float keep=i==0?sideWeight:1.f;
                 V a=hp({19.7f,i*3.1f,-7.6f});
-                V b=hp({29.0f,i*8.5f,-9.8f-absf((float)i)*1.3f});
+                V b=hp({30.5f,i*9.5f,-9.8f-absf((float)i)*1.3f});
                 // Draw the broad end outwards, leaving the narrow tip by the
                 // mouth; neutral warm ink, not pink flesh.
-                unsigned col=premul(0x806c60,(int)(220*s*visible*keep));
-                fxStroke(out,project(b),project(a),2.25f,col,false);
+                unsigned col=premul(0x493830,(int)(250*s*visible*keep));
+                fxStroke(out,project(b),project(a),3.2f,col,false);
             }
         }
     }

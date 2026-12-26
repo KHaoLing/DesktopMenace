@@ -39,3 +39,34 @@ jobs:
           path: build-output/
           if-no-files-found: error
           retention-days: 14
+
+  # Explicitly authorized v1.7 release. Only the intended main update may
+  # publish; later pushes and pull requests cannot publish this release.
+  release-v1-7:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '149d869bc1ff4d5bcbc15c6dcfd44a0e24ae883e'
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopMenace-Windows-x64
+          path: release-output
+      - name: Publish v1.7 after successful regression tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd release-output
+          sha256sum -c SHA256SUMS.txt
+          test -f DesktopMenace-v1.7.exe
+          if gh release view v1.7 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v1.7 already exists; refusing to replace it."
+            exit 1
+          fi
+          sed -n '1,/^# v1.6.1/{ /^# v1.6.1/d; p; }' ../CHANGELOG.md > /tmp/release-notes.md
+          gh release create v1.7 DesktopMenace-v1.7.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v1.7 — 哈气特效与托盘优化" --notes-file /tmp/release-notes.md --latest

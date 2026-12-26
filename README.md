@@ -10,7 +10,7 @@ Desktop Menace 是一个轻量的 Windows 桌宠。猫咪会跟着鼠标跑、�
 
 从 [GitHub Releases](https://github.com/KHaoLing/DesktopMenace/releases/latest) 下载最新版 EXE。
 
-1. 将 `DesktopMenace-v1.6.1.exe` 放在固定的本地文件夹，双击运行。支持 Windows 10/11 x64，无需安装或管理员权限。
+1. 将 `DesktopMenace-v1.7.exe` 放在固定的本地文件夹，双击运行。支持 Windows 10/11 x64，无需安装或管理员权限。
 2. 按 `Win+D` 返回桌面，在任务栏右下角找到猫咪托盘图标。隐藏图标里也可以找找。
 3. 点击托盘图标打开菜单。可以增加猫咪，选择花色、尺寸、追逐速度和调皮程度。
 

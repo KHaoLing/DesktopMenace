@@ -1437,7 +1437,7 @@ static void action(int cmd) {
         break;
     }
     case 50:
-        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.6.1\n\n几只生活在你电脑里的猫。",
+        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7\n\n几只生活在你电脑里的猫。",
                     L"关于桌面小恶霸", 0x40);
         break;
     default:
