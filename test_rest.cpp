@@ -218,6 +218,29 @@ int main() {
         first |= 1u << f;
     }
     assert(first == 255);
+    // Physical monitor selection uses the fixed cat anchor, independent of visual scale.
+    screens = {};
+    screens.add({-1920, 0, 0, 1040}, {-1920, 0, 0, 1080});
+    screens.add({0, 0, 2560, 1400}, {0, 0, 2560, 1440});
+    monitorDpi[0] = 96;
+    monitorDpi[1] = 144;
+    count = 1;
+    updateSizes();
+    Cat& cat = cats[0];
+    cat.display = {};
+    cat.x = -S * .5f - 1;
+    cat.y = 100;
+    updateDisplaySize(cat);
+    assert(S == 168 && actualSize(cat) == 112);
+    cat.x += 2;
+    updateDisplaySize(cat);
+    assert(targetSize(cat) == 168 && actualSize(cat) == 112);
+    now += 75;
+    updateDisplaySize(cat);
+    assert(actualSize(cat) == 140 && sizing::offsetX(S, actualSize(cat)) == 14);
+    now += 75;
+    updateDisplaySize(cat);
+    assert(actualSize(cat) == 168 && CAT_GAP > S);
     puts("Actual behavior: short/repeated focus switches, preserved grooming and hiss, staggered sleep for "
          "8 cats, wake only sleepers, chase handoff, swipe cancellation, background walking/social "
          "behavior, 1000 random schedules passed.");

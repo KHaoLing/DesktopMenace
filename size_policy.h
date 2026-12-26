@@ -31,4 +31,36 @@ inline int offsetY(int reserved, int actual) {
 inline int raster(int actual) {
     return actual > 112 ? 224 : 112;
 }
+
+// Visual size stays inside the fixed collision reservation. Interpolate once
+// per simulation step so a split sprite has one scale on both screens.
+struct DisplaySize {
+    static constexpr unsigned DurationMs = 150;
+    int value, from, target;
+    unsigned long long started;
+
+    void update(int desired, int reserved, unsigned long long now) {
+        desired = min(desired, reserved);
+        if (!value || value > reserved) {
+            value = from = target = desired;
+            started = now;
+            return;
+        }
+        if (desired != target) {
+            from = value;
+            target = desired;
+            started = now;
+        }
+        if (value == target)
+            return;
+        auto elapsed = now - started;
+        if (elapsed >= DurationMs) {
+            value = target;
+            return;
+        }
+        float t = (float)elapsed / DurationMs;
+        t = t * t * (3 - 2 * t);
+        value = min(reserved, (int)(from + (target - from) * t + .5f));
+    }
+};
 } // namespace sizing

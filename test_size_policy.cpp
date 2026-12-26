@@ -20,6 +20,31 @@ int main() {
         assert(offsetX(reserved, size) >= 0 && offsetX(reserved, size) + size <= reserved &&
                offsetY(reserved, size) >= 0 && offsetY(reserved, size) + size <= reserved);
     }
+    // Exact end sizes, monotone interpolation and a reversal mid-transition.
+    DisplaySize display{};
+    display.update(112, 168, 1000);
+    display.update(168, 168, 1010);
+    assert(display.value == 112);
+    for (int i = 1; i <= 150; ++i) {
+        const int previous = display.value;
+        display.update(168, 168, 1010 + i);
+        assert(display.value >= previous && display.value <= previous + 1 && display.value <= 168);
+        if (i == 75)
+            assert(display.value == 140);
+    }
+    assert(display.value == 168);
+    display.update(112, 168, 1200);
+    display.update(112, 168, 1275);
+    assert(display.value == 140);
+    display.update(168, 168, 1275);
+    assert(display.value == 140);
+    display.update(168, 168, 1350);
+    assert(display.value == 154);
+    display.update(112, 112, 1351); // monitor unplugged while scaling
+    assert(display.value == 112);
+    display.update(336, 336, 1500);
+    display.update(336, 336, 5000);
+    assert(display.value == 336);
     ScreenLayout layout;
     layout.add({0, 0, 1920, 1040}, {0, 0, 1920, 1080});
     layout.add({1920, 0, 4480, 1400}, {1920, 0, 4480, 1440});

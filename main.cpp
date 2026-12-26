@@ -54,9 +54,10 @@ struct Cat {
     u32 pixels[sizing::RasterMax * sizing::RasterMax];
     unsigned pixelRevision;
     int rasterSize;
+    sizing::DisplaySize display;
     float x, y, tx, ty, energy, travel, moved, actualSpeed, visualTravel, blockedFor, headingSmooth,
         driveSpeed, renderHeading, lastRenderHeading;
-    u64 lastLiveRender, lastPresent, wakeAt, poseStarted, restAt;
+    u64 lastLiveRender, wakeAt, poseStarted, restAt;
     live::Pose shownPose, fromPose;
     int poseMode;
     bool poseValid;
@@ -64,8 +65,7 @@ struct Cat {
     Pos waypoint, routeGoal;
     bool routing;
     u64 retryRoute;
-    int heading, visualGait, kind, face, state, frame, goal, personality, lastSprite, lastX, lastY, lastGX,
-        lastGY;
+    int heading, visualGait, kind, face, state, frame, goal, personality, lastSprite, lastGX, lastGY;
     u64 until, started, nextThink, nextSocial, nextCursor;
     POINT icon;
 };
@@ -76,7 +76,7 @@ H mainWin, inst, mutex, screenDC, trayIcon;
 u32 taskbarMsg;
 u32 rng = 0x91af33;
 static platform::Settings settings;
-u64 now, lastTick, lastMove, lastIconScan, lastIconAct;
+u64 now, lastMove, lastIconScan, lastIconAct;
 POINT cursor, prevCursor;
 int cursorSpeed = 0;
 bool isDesktop = false;
@@ -247,7 +247,7 @@ static void refreshScreens() {
     updateSizes();
     nextScreenCheck = now + 1500;
 }
-static int actualSize(const Cat& c) {
+static int targetSize(const Cat& c) {
     Pos p = {c.x + S * .5f, c.y + 70 * unit};
     float best = 1e30f;
     int k = 0;
@@ -259,6 +259,12 @@ static int actualSize(const Cat& c) {
         }
     }
     return screens.n ? monitorSize[k] : 112;
+}
+static int actualSize(const Cat& c) {
+    return c.display.value ? sizing::min(S, c.display.value) : targetSize(c);
+}
+static void updateDisplaySize(Cat& c) {
+    c.display.update(targetSize(c), S, now);
 }
 static Pos clampPos(Pos p) {
     return screens.clamp(p);
@@ -272,7 +278,6 @@ static void relocate(Cat& c, Pos q) {
     c.ty += dy;
     c.routing = false;
     c.driveSpeed = 0;
-    c.lastX = -9999;
     c.lastSprite = -1;
 }
 static void repairScreens() {
@@ -437,7 +442,6 @@ static void draw(Cat& c, bool show) {
     if (!show)
         return;
 
-    int x = (int)c.x, y = (int)c.y;
     bool motion = c.state == WALK || c.state == RUN;
     int mode = live::Sit;
     switch (c.state) {
@@ -544,9 +548,6 @@ static void draw(Cat& c, bool show) {
         c.lastGY = gy;
         c.pixelRevision = ++nextPixelRevision;
     }
-    c.lastX = x;
-    c.lastY = y;
-    c.lastPresent = now;
 }
 static void presentScreens() {
     compositor::Rect r[ScreenLayout::MAX];
@@ -579,7 +580,6 @@ static bool makeCat(int j) {
     c.poseMode = -1;
     c.energy = 65 + rnd(35);
     c.lastSprite = -1;
-    c.lastX = -9999;
     RECT r = work(cursor);
     if (screens.n > 1 && j > 0) {
         int base = 0;
@@ -615,6 +615,7 @@ static bool makeCat(int j) {
     }
     c.x = start.x;
     c.y = start.y;
+    updateDisplaySize(c);
     state(c, IDLE, 1500 + rnd(1200));
     c.nextSocial = now + 3000 + rnd(4000);
     if (desktopAway)
@@ -1175,7 +1176,6 @@ static void tick() {
     float dt =
         clampF((float)(simUs - lastSimUs) / 1000000.f, 0, desktopAway && allCalmAsleep() ? .25f : .04f);
     lastSimUs = simUs;
-    lastTick = now;
     GetCursorPos(&cursor);
     cursorSpeed = (int)(dist(cursor.x, cursor.y, prevCursor.x, prevCursor.y) * .04f / mx(dt, .008f));
     if (cursorSpeed > 1)
@@ -1211,6 +1211,7 @@ static void tick() {
         Cat& c = cats[j];
         c.moved = 0;
         logic(c, j, dt);
+        updateDisplaySize(c);
         if ((c.state == WALK || c.state == RUN) && c.moved < .01f)
             c.visualGait = 0;
         if (c.state == SWAT || c.state == SNIFF || c.state == CROUCH || c.state == HISS ||
@@ -1575,7 +1576,7 @@ extern "C" void start() {
     H shcore = LoadLibraryW(L"shcore.dll");
     if (shcore)
         monitorDpiFn = (MonitorDpiFn)GetProcAddress(shcore, "GetDpiForMonitor");
-    now = lastTick = GetTickCount64();
+    now = GetTickCount64();
     microclock.init();
     lastSimUs = microclock();
     rng ^= (u32)now;
