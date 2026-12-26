@@ -1,0 +1,41 @@
+name: Test and build Windows x64
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-menace-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Regression tests (Clang and GCC)
+        run: python3 test.py --cxx clang++ g++
+      - name: Compile Windows x64 and generate checksum
+        shell: bash
+        run: |
+          python3 build.py
+          mkdir -p build-output
+          shopt -s nullglob
+          files=(../DesktopMenace-*.exe)
+          test "${#files[@]}" -eq 1
+          cp "${files[0]}" build-output/
+          cd build-output
+          file DesktopMenace-*.exe
+          sha256sum DesktopMenace-*.exe > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DesktopMenace-Windows-x64
+          path: build-output/
+          if-no-files-found: error
+          retention-days: 14

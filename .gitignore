@@ -5,3 +5,5 @@
 *.ini
 *.raw
 __pycache__/
+
+build-output/
