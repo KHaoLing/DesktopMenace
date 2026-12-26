@@ -103,6 +103,8 @@ API B CloseHandle(H);
 API H CreateFileW(const W*, D, D, void*, D, D, H);
 API B CreateDirectoryW(const W*, void*);
 API HR SHGetFolderPathW(H, I, H, D, W*);
+API B ILIsEqual(const void*, const void*);
+API void Sleep(D);
 API U GetPrivateProfileIntW(const W*, const W*, I, const W*);
 API B WritePrivateProfileStringW(const W*, const W*, const W*, const W*);
 API H LoadLibraryW(const W*);

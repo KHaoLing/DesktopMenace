@@ -1,6 +1,7 @@
 #include "winmini.h"
 #include "win_clock.h"
 #include "win_settings.h"
+#include "win_icons.h"
 #include "win_startup.h"
 #include "navigation.h"
 #include "live_rig.h"
@@ -78,25 +79,11 @@ static platform::Settings settings;
 u64 now, lastTick, lastMove, lastIconScan, lastIconAct;
 POINT cursor, prevCursor;
 int cursorSpeed = 0;
-bool isDesktop = false, visible = false;
+bool isDesktop = false;
 static bool desktopAway = false;
 static u64 nextRestAllowed = 0, nextIconTry = 0;
-static u64 nextVerify = 0;
-H folder = nullptr, viewWindow = nullptr;
-struct IconItem {
-    void* pidl;
-    POINT pos, screen;
-};
-IconItem icons[512];
-int iconCount;
-POINT spacing = {76, 80};
-struct Undo {
-    void* pidl;
-    POINT before, after;
-};
-Undo undo[64];
-int undoN = 0;
-int iconReady = 0;
+static platform::DesktopIcons desktopIcons;
+static bool notifyRestore = false;
 static int absI(int x) {
     return x < 0 ? -x : x;
 }
@@ -131,95 +118,6 @@ static void cp(W* d, const W* s, int n) {
         d[i] = s[i];
     d[i] = 0;
 }
-static bool same(POINT a, POINT b) {
-    return absI(a.x - b.x) <= 2 && absI(a.y - b.y) <= 2;
-}
-static const GUID
-    CLS_ShellWindows = {0x9BA05972, 0xF6A8, 0x11CF, {0xA4, 0x42, 0x00, 0xA0, 0xC9, 0x0A, 0x8F, 0x39}},
-    IID_ShellWindows = {0x85CB6900, 0x4D95, 0x11CF, {0x96, 0x0C, 0x00, 0x80, 0xC7, 0xF4, 0xEE, 0x85}},
-    IID_ServiceProvider = {0x6d5140c1, 0x7436, 0x11ce, {0x80, 0x34, 0x00, 0xaa, 0x00, 0x60, 0x09, 0xfa}},
-    SID_Top = {0x4c96be40, 0x915c, 0x11cf, {0x99, 0xd3, 0x00, 0xaa, 0x00, 0x4a, 0xe8, 0x37}},
-    IID_Browser = {0x000214E2, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}},
-    IID_FolderView = {0xcde725b0, 0xccc9, 0x4519, {0x91, 0x7e, 0x32, 0x5d, 0x72, 0xfa, 0xb4, 0xce}};
-template <class R, class... A> static R call(void* p, int n, A... a) {
-    return ((R(*)(void*, A...))(*(void***)p)[n])(p, a...);
-}
-static void release(void* p) {
-    if (p)
-        call<U>(p, 2);
-}
-static bool ok(HR h) {
-    return h >= 0;
-}
-static void freeIcons() {
-    for (int i = 0; i < iconCount; i++)
-        CoTaskMemFree(icons[i].pidl);
-    iconCount = 0;
-}
-static bool connectFolder() {
-    if (folder && viewWindow && IsWindow(viewWindow))
-        return true;
-    freeIcons();
-    release(folder);
-    folder = nullptr;
-    viewWindow = nullptr;
-    void *sw = nullptr, *disp = nullptr, *sp = nullptr, *browser = nullptr, *sv = nullptr;
-    VAR a = {}, b = {};
-    a.vt = 3;
-    a.l = 0;
-    L hwnd = 0;
-    if (ok(CoCreateInstance(CLS_ShellWindows, nullptr, 23, IID_ShellWindows, &sw)) && sw &&
-        ok(call<HR>(sw, 15, &a, &b, 8, &hwnd, 1, &disp)) && disp &&
-        ok(call<HR>(disp, 0, &IID_ServiceProvider, &sp)) && sp &&
-        ok(call<HR>(sp, 3, &SID_Top, &IID_Browser, &browser)) && browser &&
-        ok(call<HR>(browser, 15, &sv)) && sv) {
-        H shellview = nullptr;
-        call<HR>(sv, 3, &shellview);
-        if (shellview) {
-            viewWindow = FindWindowExW(shellview, nullptr, L"SysListView32", nullptr);
-            if (!viewWindow)
-                viewWindow = shellview;
-        }
-        call<HR>(sv, 0, &IID_FolderView, &folder);
-    }
-    release(sv);
-    release(browser);
-    release(sp);
-    release(disp);
-    release(sw);
-    return folder && viewWindow;
-}
-static bool refreshIcons() {
-    freeIcons();
-    iconReady = 0;
-    if (!connectFolder())
-        return false;
-    I n = 0;
-    if (!ok(call<HR>(folder, 7, 2, &n))) {
-        release(folder);
-        folder = nullptr;
-        return false;
-    }
-    POINT p = {};
-    if (ok(call<HR>(folder, 12, &p)) && p.x >= 24 && p.y >= 24)
-        spacing = p;
-    for (int i = 0; i < n && iconCount < 512; i++) {
-        void* id = nullptr;
-        if (ok(call<HR>(folder, 6, i, &id)) && id) {
-            POINT pos;
-            if (ok(call<HR>(folder, 11, id, &pos))) {
-                POINT sc = pos;
-                ClientToScreen(viewWindow, &sc);
-                sc.x += spacing.x / 2;
-                sc.y += spacing.y / 2;
-                icons[iconCount++] = {id, pos, sc};
-            } else
-                CoTaskMemFree(id);
-        }
-    }
-    iconReady = 1;
-    return true;
-}
 static bool buttons() {
     return (GetAsyncKeyState(1) & 0x8000) || (GetAsyncKeyState(2) & 0x8000) ||
            (GetAsyncKeyState(4) & 0x8000);
@@ -232,152 +130,13 @@ static void invalidateDesktop() {
 static bool onDesktop(POINT p) {
     return desktop.desktopAt(p);
 }
-static bool freeSpot(POINT p, int ignore) {
-    for (int j = 0; j < iconCount; j++)
-        if (j != ignore && absI(icons[j].pos.x - p.x) < spacing.x * 3 / 4 &&
-            absI(icons[j].pos.y - p.y) < spacing.y * 3 / 4)
-            return false;
-    return true;
-}
-// Never move the wrong item if Explorer changed its layout after the cat approached.
-static void* pendingIcon = nullptr;
-static POINT pendingOld = {}, pendingTarget = {};
-static u64 pendingAt = 0;
-static void verifyIconMove(bool force = false) {
-    if (!pendingIcon || (!force && now - pendingAt < 200))
+static void moveIcon(POINT screen, int facing) {
+    if (!isDesktop || buttons() || !moveIcons || desktopIcons.busy() || now < nextIconTry ||
+        now - lastIconAct < 6500)
         return;
-    POINT actual = {};
-    if (connectFolder() && ok(call<HR>(folder, 11, pendingIcon, &actual)) && !same(actual, pendingOld) &&
-        dist(actual.x, actual.y, pendingTarget.x, pendingTarget.y) < maxI(12, spacing.x / 2)) {
-        if (undoN < 64) {
-            undo[undoN++] = {pendingIcon, pendingOld, actual};
-            pendingIcon = nullptr;
-            lastIconAct = now;
-            lastIconScan = 0;
-        }
-    }
-    if (pendingIcon && (force || now - pendingAt >= 1500)) {
-        CoTaskMemFree(pendingIcon);
-        pendingIcon = nullptr;
-    }
-}
-static bool iconDestination(int best, int facing, POINT& target) {
-    auto& item = icons[best];
-    RECT rc = {};
-    if (!GetClientRect(viewWindow, &rc))
-        return false;
-    int dx[8] = {facing, -facing, 0, 0, facing, -facing, facing, -facing},
-        dy[8] = {0, 0, 1, -1, 1, 1, -1, -1};
-    for (int j = 0; j < 8; j++) {
-        POINT q = {item.pos.x + dx[j] * spacing.x, item.pos.y + dy[j] * spacing.y};
-        if (q.x >= rc.left && q.y >= rc.top && q.x + spacing.x / 2 < rc.right &&
-            q.y + spacing.y / 2 < rc.bottom && freeSpot(q, best)) {
-            POINT sc = q;
-            ClientToScreen(viewWindow, &sc);
-            sc.x += spacing.x / 2;
-            sc.y += spacing.y / 2;
-            if (!MonitorFromPoint(sc, 0))
-                continue;
-            target = q;
-            return true;
-        }
-    }
-    return false;
-}
-static bool moveIcon(POINT screen, int facing) {
-    if (!isDesktop || buttons() || !moveIcons || pendingIcon || now < nextIconTry ||
-        now - lastIconAct < 6500 || undoN >= 64) {
-        return false;
-    }
-    // Failed attempts only impose a short backoff. Successful changes keep the longer global cooldown.
     nextIconTry = now + 1500;
-    if (!refreshIcons()) {
-        return false;
-    }
-    if (call<HR>(folder, 14) != 1) {
-        return false;
-    }
-    int best = -1, bd = 36;
-    for (int i = 0; i < iconCount; i++) {
-        int d = dist(screen.x, screen.y, icons[i].screen.x, icons[i].screen.y);
-        if (d < bd) {
-            bd = d;
-            best = i;
-        }
-    }
-    if (best < 0) {
-        return false;
-    }
-    auto& item = icons[best];
-    POINT old = item.pos, target = {};
-    if (!iconDestination(best, facing, target)) {
-        return false;
-    }
-    void* ids[1] = {item.pidl};
-    if (!ok(call<HR>(folder, 16, 1u, ids, &target, 0x80u | 0x80000000u))) {
-        return false;
-    }
-    POINT actual = {};
-    if (!ok(call<HR>(folder, 11, item.pidl, &actual)) ||
-        same(actual, old)) { // Retain original PIDL until Explorer settles; do not claim success yet.
-        pendingIcon = item.pidl;
-        pendingOld = old;
-        pendingTarget = target;
-        pendingAt = now;
-        item.pidl = nullptr;
+    if (desktopIcons.move(screen, facing, now))
         lastIconScan = now;
-        return false;
-    }
-    undo[undoN++] = {item.pidl, old, actual};
-    item.pidl = nullptr;
-    lastIconAct = now;
-    lastIconScan = now;
-    return true;
-}
-static int restore() {
-    now = GetTickCount64();
-    verifyIconMove(true);
-    int done = 0;
-    if (!connectFolder())
-        return 0;
-    if (call<HR>(folder, 14) != 1)
-        return 0;
-    for (int j = undoN - 1; j >= 0; j--) {
-        auto& u = undo[j];
-        if (!u.pidl)
-            continue;
-        POINT p;
-        if (ok(call<HR>(folder, 11, u.pidl, &p)) && same(p, u.after)) {
-            void* ids[1] = {u.pidl};
-            if (!refreshIcons())
-                continue;
-            bool occupied = false;
-            for (int k = 0; k < iconCount; k++) {
-                if (!same(icons[k].pos, p) && absI(icons[k].pos.x - u.before.x) < spacing.x * 3 / 4 &&
-                    absI(icons[k].pos.y - u.before.y) < spacing.y * 3 / 4) {
-                    occupied = true;
-                    break;
-                }
-            }
-            if (occupied)
-                continue;
-            if (!ok(call<HR>(folder, 16, 1u, ids, &u.before, 0x80u | 0x80000000u)))
-                continue;
-            POINT actual;
-            if (!ok(call<HR>(folder, 11, u.pidl, &actual)) || !same(actual, u.before))
-                continue;
-            done++;
-        }
-        CoTaskMemFree(u.pidl);
-        u.pidl = nullptr;
-    }
-    int keep = 0;
-    for (int j = 0; j < undoN; j++)
-        if (undo[j].pidl)
-            undo[keep++] = undo[j];
-    undoN = keep;
-    lastIconScan = 0;
-    return done;
 }
 static void balloon(const W* msg);
 static void save() {
@@ -1186,7 +945,7 @@ static void logic(Cat& c, int j, float dt) {
             int g = c.goal;
             if (g == 2 && dist(c.x + 56 * unit, c.y + 70 * unit, c.icon.x, c.icon.y) < 52 * local) {
                 c.face = c.icon.x > c.x + 56 * unit ? 1 : -1;
-                if (moveIcons && isDesktop && !buttons() && !pendingIcon && now >= nextIconTry &&
+                if (moveIcons && isDesktop && !buttons() && !desktopIcons.busy() && now >= nextIconTry &&
                     now - lastIconAct >= 6500 && mischief > 0) {
                     state(c, SWAT, 950, 2);
                 } else
@@ -1224,18 +983,19 @@ static void logic(Cat& c, int j, float dt) {
         }
     }
     if (ambush && moveIcons && isDesktop && onDesktop(cursor) && !buttons() && cursorSpeed > 1 &&
-        now - lastIconAct > 12000 && iconCount && c.energy > 20 && now > c.nextCursor) {
+        now - lastIconAct > 12000 && desktopIcons.count && c.energy > 20 && now > c.nextCursor) {
         int best = -1, bd = 115;
-        for (int k = 0; k < iconCount; k++) {
-            int dd = dist(cursor.x, cursor.y, icons[k].screen.x, icons[k].screen.y);
-            if (dd < bd &&
-                dist(c.x + 56 * unit, c.y + 70 * unit, icons[k].screen.x, icons[k].screen.y) < 235) {
+        for (int k = 0; k < desktopIcons.count; k++) {
+            int dd =
+                dist(cursor.x, cursor.y, desktopIcons.items[k].screen.x, desktopIcons.items[k].screen.y);
+            if (dd < bd && dist(c.x + 56 * unit, c.y + 70 * unit, desktopIcons.items[k].screen.x,
+                                desktopIcons.items[k].screen.y) < 235) {
                 bd = dd;
                 best = k;
             }
         }
         if (best >= 0 && rnd(100) < mischief / 8) {
-            c.icon = icons[best].screen;
+            c.icon = desktopIcons.items[best].screen;
             c.face = c.icon.x > c.x + 56 * unit ? 1 : -1;
             c.tx = (float)c.icon.x - 56 * unit - c.face * 36 * local;
             c.ty = (float)c.icon.y - 70 * unit + 16 * local;
@@ -1247,8 +1007,9 @@ static void logic(Cat& c, int j, float dt) {
     if (now < c.until && !(hunting && c.state == IDLE && now - c.started > 130 && now >= c.nextThink))
         return;
     c.energy = clampF(c.energy + dt * .35f, 0, 100);
-    if (isDesktop && moveIcons && mischief > 0 && c.energy > 20 && iconCount && now >= nextIconTry &&
-        now - lastIconAct >= 6500 && !pendingIcon && !buttons() && now >= c.nextThink) {
+    if (isDesktop && moveIcons && mischief > 0 && c.energy > 20 && desktopIcons.count &&
+        now >= nextIconTry && now - lastIconAct >= 6500 && !desktopIcons.busy() && !buttons() &&
+        now >= c.nextThink) {
         c.nextThink = now + 1800;
         bool busy = false;
         for (int k = 0; k < count; k++)
@@ -1257,16 +1018,17 @@ static void logic(Cat& c, int j, float dt) {
         if (!busy && rnd(100) < mischief / 2) {
             int best = -1, bd = 1000000;
             POINT target;
-            for (int i = 0; i < iconCount; i++) {
-                int f = icons[i].screen.x > c.x + 56 * unit ? 1 : -1;
-                int dd = dist(c.x + 56 * unit, c.y + 70 * unit, icons[i].screen.x, icons[i].screen.y);
-                if (dd < bd && iconDestination(i, f, target)) {
+            for (int i = 0; i < desktopIcons.count; i++) {
+                int f = desktopIcons.items[i].screen.x > c.x + 56 * unit ? 1 : -1;
+                int dd = dist(c.x + 56 * unit, c.y + 70 * unit, desktopIcons.items[i].screen.x,
+                              desktopIcons.items[i].screen.y);
+                if (dd < bd && desktopIcons.destination(i, f, target)) {
                     best = i;
                     bd = dd;
                 }
             }
             if (best >= 0) {
-                c.icon = icons[best].screen;
+                c.icon = desktopIcons.items[best].screen;
                 c.face = c.icon.x > c.x + 56 * unit ? 1 : -1;
                 c.tx = c.icon.x - 56 * unit - c.face * 36 * local;
                 c.ty = c.icon.y - 70 * unit + 16 * local;
@@ -1305,19 +1067,20 @@ static void logic(Cat& c, int j, float dt) {
             state(c, SLEEP, 10000 + rnd(23000));
         return;
     }
-    if (isDesktop && iconCount && r < (moveIcons && mischief > 0 ? 55 : 40)) {
-        int i = rnd(iconCount);
+    if (isDesktop && desktopIcons.count && r < (moveIcons && mischief > 0 ? 55 : 40)) {
+        int i = rnd(desktopIcons.count);
         if (ambush && moveIcons && now - lastMove < 500 && !buttons()) {
             int best = 150;
-            for (int k = 0; k < iconCount; k++) {
-                int dd = dist(cursor.x, cursor.y, icons[k].screen.x, icons[k].screen.y);
+            for (int k = 0; k < desktopIcons.count; k++) {
+                int dd = dist(cursor.x, cursor.y, desktopIcons.items[k].screen.x,
+                              desktopIcons.items[k].screen.y);
                 if (dd < best) {
                     best = dd;
                     i = k;
                 }
             }
         }
-        c.icon = icons[i].screen;
+        c.icon = desktopIcons.items[i].screen;
         c.face = c.icon.x > c.x + 56 * unit ? 1 : -1;
         c.tx = (float)c.icon.x - 56 * unit - c.face * 36 * local;
         c.ty = (float)c.icon.y - 70 * unit + 16 * local;
@@ -1344,6 +1107,50 @@ static void setLoop(unsigned period) {
         timerPeriod, period, [] { KillTimer(mainWin, 1); },
         [](unsigned p) { return SetTimer(mainWin, 1, p, nullptr) != 0; });
 }
+static void pollIcons() {
+    if (!desktopIcons.busy())
+        return;
+    if (desktopIcons.poll(now))
+        lastIconAct = now;
+    if (desktopIcons.busy())
+        return;
+    lastIconScan = 0;
+    if (notifyRestore) {
+        notifyRestore = false;
+        if (desktopIcons.saved)
+            balloon(desktopIcons.restored
+                        ? L"已恢复部分图标。其余图标暂时无法归位，可稍后重试。"
+                        : L"图标暂时无法归位。请检查自动排列和原位置是否空闲，再试一次。");
+        else
+            balloon(desktopIcons.restored ? L"已恢复可还原的桌面图标。" : L"目前没有可还原的桌面图标。");
+    }
+}
+static void restore(bool notify = false) {
+    now = GetTickCount64();
+    notifyRestore |= notify;
+    desktopIcons.requestRestore();
+    pollIcons();
+    // When paused, only the pending Explorer work needs a temporary timer.
+    if (paused && desktopIcons.busy())
+        setLoop(platform::DesktopIcons::CheckMs);
+}
+static void finishIcons() {
+    // No more WM_TIMER callbacks during destruction. Give Explorer a single
+    // bounded grace period for the entire batch, never one delay per item.
+    if (desktopIcons.busy() || desktopIcons.saved) {
+        desktopIcons.requestRestore();
+        const u64 begin = GetTickCount64();
+        for (;;) {
+            const u64 t = GetTickCount64();
+            const bool expire = t - begin >= platform::DesktopIcons::TimeoutMs;
+            desktopIcons.poll(t, expire);
+            if (!desktopIcons.busy() || expire)
+                break;
+            Sleep(50);
+        }
+    }
+    desktopIcons.close();
+}
 static bool allCalmAsleep() {
     if (!count)
         return false;
@@ -1355,9 +1162,15 @@ static bool allCalmAsleep() {
     return true;
 }
 static void tick() {
-    if (paused || closing)
+    if (closing)
         return;
     now = GetTickCount64();
+    pollIcons();
+    if (paused) {
+        if (!desktopIcons.busy())
+            setLoop(0);
+        return;
+    }
     u64 simUs = microclock();
     float dt =
         clampF((float)(simUs - lastSimUs) / 1000000.f, 0, desktopAway && allCalmAsleep() ? .25f : .04f);
@@ -1375,29 +1188,21 @@ static void tick() {
     H fg = GetForegroundWindow();
     desktop.refresh(now, fg);
     isDesktop = desktop.desktopForeground(fg) || (!fg && desktop.desktopAt(cursor));
-    visible = !paused;
-    if (pendingIcon && now >= nextVerify) {
-        nextVerify = now + 200;
-        verifyIconMove();
-    }
-    if (!visible) {
-        presenter.hide();
-        return;
-    }
     if (!isDesktop && !desktopAway)
         leaveDesktop();
     else if (isDesktop && desktopAway) {
         returnDesktop();
         dt = mn(dt, .04f);
     }
-    if (isDesktop && now - lastIconScan > 10000 && !buttons() && cursorSpeed < 3 && now - lastMove > 300) {
+    if (isDesktop && !desktopIcons.busy() && now - lastIconScan > 10000 && !buttons() && cursorSpeed < 3 &&
+        now - lastMove > 300) {
         bool busy = false;
         for (int j = 0; j < count; j++)
             if (cats[j].state == RUN || cats[j].state == POUNCE || cats[j].state == SWAT)
                 busy = true;
         if (!busy) {
             lastIconScan = now;
-            refreshIcons();
+            desktopIcons.refresh();
         }
     }
     if (isDesktop)
@@ -1509,11 +1314,8 @@ static void setCount(int n) {
 static void pause() {
     paused = !paused;
     if (paused) {
-        setLoop(0);
+        setLoop(desktopIcons.busy() ? platform::DesktopIcons::CheckMs : 0);
         presenter.clear();
-        now = GetTickCount64();
-        if (pendingIcon)
-            verifyIconMove();
     } else {
         lastSimUs = microclock();
         nextScreenCheck = 0;
@@ -1566,11 +1368,9 @@ static void action(int cmd) {
     case 8:
         social = !social;
         break;
-    case 11: {
-        int n = restore();
-        balloon(n ? L"已恢复可还原的桌面图标。" : L"目前没有可还原的桌面图标。");
+    case 11:
+        restore(true);
         break;
-    }
     case 12:
         DestroyWindow(mainWin);
         return;
@@ -1743,19 +1543,11 @@ static LR mainProc(H w, U msg, WP wp, LP lp) {
             UnregisterHotKey(w, 1);
         if (hotRestore)
             UnregisterHotKey(w, 2);
-        if (pendingIcon || undoN)
-            restore();
-        for (int j = 0; j < undoN; j++)
-            if (undo[j].pidl)
-                CoTaskMemFree(undo[j].pidl);
-        undoN = 0;
-        save();
         presenter.clear();
+        finishIcons();
+        save();
         for (int j = 0; j < count; j++)
             killCat(j);
-        freeIcons();
-        release(folder);
-        folder = nullptr;
         tray(2);
         if (trayIcon && ownedTrayIcon)
             DestroyIcon(trayIcon);

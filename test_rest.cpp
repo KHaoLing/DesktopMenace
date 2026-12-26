@@ -166,7 +166,7 @@ int main() {
     moveIcons = 1;
     cursorNudge = 1;
     ambush = 1;
-    iconCount = 1;
+    desktopIcons.count = 1;
     screens = {};
     screens.add({0, 0, 2560, 1440}, {0, 0, 2560, 1440});
     screens.build();
@@ -203,7 +203,7 @@ int main() {
     for (int j = 0; j < count; j++)
         assert(cats[j].state == SLEEP);
     moveIcons = cursorNudge = ambush = 0;
-    iconCount = 0;
+    desktopIcons.count = 0;
     unsigned d[8], first = 0;
     for (int r = 0; r < 1000; r++) {
         rest::delays(d, 8, rng);

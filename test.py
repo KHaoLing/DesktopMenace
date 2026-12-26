@@ -24,7 +24,7 @@ def main():
             for source in sources:
                 out = Path(directory) / source.stem
                 extra = []
-                if source.name == "test_rest.cpp":
+                if source.name in {"test_rest.cpp", "test_icons.cpp"}:
                     # Only link the exercised parts of main.cpp and their simulated Win32 APIs.
                     extra = ["-ffunction-sections", "-fdata-sections", "-fshort-wchar",
                              "-Wl,--gc-sections"]
