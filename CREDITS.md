@@ -1,16 +1,20 @@
-# Credits & provenance
+# 致谢 · Credits
 
-Desktop Menace uses procedural cat geometry and animation. `live_rig.h` and `pose.h` implement the current runtime model. The historical sprite generators and generated assets were removed in v1.5. No external cat sprites or model files are loaded by the runtime.
+Desktop Menace 使用实时生成的猫咪模型与动画。运行时模型由 `live_rig.h` 和 `pose.h` 实现，无需外部精灵图或模型文件。
 
-## Inspiration
+## 灵感来源
 
-- [Oneko](https://github.com/Sky-creates/Oneko) — desktop-cat concept and behavior reference (MIT).
-- [Goose](https://github.com/RealEmmettS/goose) — procedural locomotion and desktop rendering architecture reference (PolyForm Noncommercial 1.0.0).
+- [Oneko](https://github.com/Sky-creates/Oneko) — 桌面猫咪的概念与行为设计参考（MIT）。
+- [Goose](https://github.com/RealEmmettS/goose) — 程序化运动与桌面渲染架构参考（PolyForm Noncommercial 1.0.0）。
 
-References are acknowledgments, not a claim of affiliation or an authorization to copy code. The current source is presented for the project owner's review; the owner should verify the provenance of all earlier contributions and confirm the distribution license before publishing. No license grant is made by this file.
+## 构建工具
 
-## Build-time dependencies
+- [Python](https://www.python.org/)
+- [LLVM](https://llvm.org/)
 
-- [Python](https://www.python.org/), [LLVM](https://llvm.org/)
+程序使用 Windows 系统 API，发行版无需安装上述构建工具。
 
-These are separately obtained build tools, not bundled Python libraries in the released executable. The program uses the public Windows system APIs.
+## 授权
+
+本文件列出灵感来源及构建工具，不构成对 Desktop Menace 源码或第三方作品的许可授权。
+
