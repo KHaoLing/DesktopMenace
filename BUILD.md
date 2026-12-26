@@ -8,7 +8,7 @@ Desktop Menace is a freestanding Windows x64 application written in C++17. Run t
 python3 build.py
 ~~~
 
-On Windows, use `python build.py` if the Python launcher is named `python`. The script invokes `clang++` and `lld-link`, creates import libraries in this directory and writes `../DesktopMenace-v1.6.exe`. The tray icon and the cats come from the same software renderer. The application needs no Python installation, external assets or non-system runtime DLLs.
+On Windows, use `python build.py` if the Python launcher is named `python`. The script invokes `clang++` and `lld-link`, creates import libraries in this directory and writes `../DesktopMenace-v1.6.1.exe`. The tray icon and the cats come from the same software renderer. The application needs no Python installation, external assets or non-system runtime DLLs.
 
 ## Run native regression tests on Linux
 

@@ -15,6 +15,7 @@
 #include "win_fullscreen.h"
 static platform::WinDesktop desktop;
 static platform::Fullscreen fullscreen;
+static runtime::DesktopDragRecovery dragRecovery;
 static platform::ScreenPresenter presenter;
 static ScreenLayout screens;
 static H screenHandles[ScreenLayout::MAX];
@@ -1189,6 +1190,17 @@ static void tick() {
     H fg = GetForegroundWindow();
     desktop.refresh(now, fg);
     isDesktop = desktop.desktopForeground(fg) || (!fg && desktop.desktopAt(cursor));
+    const bool dragPressed = (GetAsyncKeyState(1) & 0x8000) || (GetAsyncKeyState(2) & 0x8000);
+    const bool dragStartedOnDesktop = dragPressed && !dragRecovery.down && desktop.desktopAt(cursor);
+    if (dragRecovery.update(now, dragPressed, dragStartedOnDesktop, (int)cursor.x, (int)cursor.y)) {
+        // Recreate only our HWNDs and DIBs; keep cats, poses, preferences and
+        // pending icon transactions intact. Do not change Explorer's Z-order.
+        presenter.clear();
+        desktop.reset();
+        desktop.refresh(now, fg, true);
+        fullscreen.reset();
+        isDesktop = desktop.desktopForeground(fg) || (!fg && desktop.desktopAt(cursor));
+    }
     auto rendering = fullscreen.update(now, fg, isDesktop || fg == mainWin, screens);
     if (!isDesktop && !desktopAway)
         leaveDesktop();
@@ -1323,6 +1335,7 @@ static void setCount(int n) {
 }
 static void pause() {
     paused = !paused;
+    dragRecovery.reset();
     if (paused) {
         setLoop(desktopIcons.busy() ? platform::DesktopIcons::CheckMs : 0);
         presenter.suspend();
