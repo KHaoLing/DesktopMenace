@@ -1,0 +1,44 @@
+name: Publish verified DesktopMenace v1.6.1
+on:
+  push:
+    branches: [build/v1.6.1-90b0d67]
+    paths: ['.github/workflows/publish-v161.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download exact previously tested build
+        uses: actions/download-artifact@v4
+        with:
+          name: DesktopMenace-v1.6.1
+          run-id: 51915535385
+          github-token: ${{ github.token }}
+          path: release-output
+      - name: Verify executable SHA-256
+        run: |
+          echo '0ae87e9e4e33e4c7ef1483d5971245794bc4243f1c4b610ce5371faf52216aef  release-output/DesktopMenace-v1.6.1.exe' | sha256sum -c -
+          cd release-output
+          sha256sum DesktopMenace-v1.6.1.exe > SHA256SUMS.txt
+      - name: Publish release at tested source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v1.6.1 release-output/DesktopMenace-v1.6.1.exe release-output/SHA256SUMS.txt --target 90b0d6763232f1a43636036e796ed0e3839e16c0 --title "v1.6.1 — 桌面显示与动画修复" --latest --notes-file - <<'NOTES'
+          ## 修复
+          - 修正桌面窗口 Z 序校验与桌面锚点识别，解决实机复现的移动桌面图标或拖入回收站后猫咪消失问题。
+          - 修正多显示器下的后台动画降频，猫咪尚未睡稳时保持正常更新频率。
+          - 新增托盘「显示诊断」，保留最近的失败阶段、错误码、锚点和阻挡窗口类名。
+          - 保留全屏和稳定睡眠时的低功耗策略；移除拖拽后强制重建窗口的临时方案。
+          
+          ## 验证
+          - Clang 与 GCC 各 20 组回归测试通过。
+          - Windows x64 编译成功；项目所有者实测上述两个问题已解决。
+          - 实机测试范围为本次复现环境，不代表所有 Windows 配置均已覆盖。
+          
+          ## 下载
+          Windows 10/11 x64，免安装。升级前退出旧版，保留原有 INI；若启用了开机自启动，请在旧版取消后于新版重新开启。
+          NOTES
