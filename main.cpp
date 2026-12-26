@@ -1,4 +1,5 @@
 #include "winmini.h"
+#include "win_clock.h"
 #include "win_startup.h"
 #include "navigation.h"
 #include "live_rig.h"
@@ -15,13 +16,7 @@ static ScreenLayout screens;
 static H screenHandles[ScreenLayout::MAX];
 static u64 nextScreenCheck = 0;
 static live::Rig liveRig;
-static i64 perfFreq = 0, perfStart = 0;
-static u64 microclock() {
-    i64 t = 0;
-    if (perfFreq > 0 && QueryPerformanceCounter(&t))
-        return (u64)((t - perfStart) * 1000000 / perfFreq);
-    return GetTickCount64() * 1000;
-}
+static platform::MicroClock microclock;
 static unsigned nextPixelRevision = 0;
 static u64 liveSpent = 0, lastSimUs = 0;
 static int drawRound = 0;
@@ -1812,8 +1807,7 @@ extern "C" void start() {
     if (shcore)
         monitorDpiFn = (MonitorDpiFn)GetProcAddress(shcore, "GetDpiForMonitor");
     now = lastTick = GetTickCount64();
-    QueryPerformanceFrequency(&perfFreq);
-    QueryPerformanceCounter(&perfStart);
+    microclock.init();
     lastSimUs = microclock();
     rng ^= (u32)now;
     GetCursorPos(&cursor);
