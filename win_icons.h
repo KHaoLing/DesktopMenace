@@ -22,7 +22,7 @@ struct DesktopIcons {
     H folder = nullptr, viewWindow = nullptr;
     Item items[MaxItems] = {};
     int count = 0;
-    POINT spacing = {76, 80};
+    POINT spacing = {};
     Move history[MaxUndo] = {}, pending = {};
     int saved = 0, restored = 0;
     bool restoring = false, verifying = false;
@@ -104,6 +104,8 @@ struct DesktopIcons {
         POINT p = {};
         if (ok(call<HR>(folder, 12, &p)) && p.x >= 24 && p.y >= 24)
             spacing = p;
+        else
+            spacing = {76, 80};
         for (int i = 0; i < n && count < MaxItems; i++) {
             void* id = nullptr;
             if (ok(call<HR>(folder, 6, i, &id)) && id) {
