@@ -16,14 +16,22 @@ int main() {
     for (int i = 0; i < 100; i++)
         changeTimer(current, interval(false, true, false), stop, start);
     assert(started == 1 && stopped == 0);
+    fail = true;
     changeTimer(current, interval(false, true, true), stop, start);
-    assert(current == 250 && started == 2 && stopped == 1);
+    assert(current == 16 && started == 2 && stopped == 0);
+    fail = false;
+    changeTimer(current, interval(false, true, true), stop, start);
+    assert(current == 250 && started == 3 && stopped == 0);
+    fail = true;
     changeTimer(current, interval(false, false, true), stop, start);
-    assert(current == 16 && started == 3 && stopped == 2);
+    assert(current == 250 && started == 4 && stopped == 0);
+    fail = false;
+    changeTimer(current, interval(false, false, true), stop, start);
+    assert(current == 16 && started == 5 && stopped == 0);
     changeTimer(current, interval(true, false, false), stop, start);
-    assert(!current && stopped == 3);
+    assert(!current && stopped == 1);
     changeTimer(current, 0, stop, start);
-    assert(stopped == 3);
+    assert(stopped == 1);
     fail = true;
     changeTimer(current, 16, stop, start);
     assert(!current);

@@ -5,16 +5,19 @@ enum Rendering { Normal, Reduced, Hidden };
 inline unsigned interval(bool paused, bool away, bool calm, Rendering mode = Normal) {
     return paused ? 0 : away && (calm || mode != Normal) ? RestMs : ActiveMs;
 }
-// Change cadence only when needed. Failed registration remains retryable.
+// On an HWND, SetTimer with the same ID replaces the existing timer. Keep
+// the old tick source until replacement succeeds, so a failed 16/250 ms
+// change can be retried without the user having to pause and resume.
 template <class Stop, class Start>
 inline void changeTimer(unsigned& current, unsigned requested, Stop stop, Start start) {
     if (current == requested)
         return;
-    if (current)
+    if (!requested) {
         stop();
-    current = 0;
-    if (requested && start(requested))
+        current = 0;
+    } else if (start(requested)) {
         current = requested;
+    }
 }
 enum SessionAction { None, Save, Exit };
 inline SessionAction session(unsigned msg, bool confirmed) {
