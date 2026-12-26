@@ -101,7 +101,7 @@ struct ScreenPresenter {
                     f.pixelsChanged = true;
                 }
                 t.box = b;
-                desk.present(s, f, dc, now, active);
+                desk.present(s, f, dc, active);
             }
     }
 };

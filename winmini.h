@@ -62,15 +62,17 @@ struct GUID {
     unsigned char d[8];
 };
 struct VAR {
+    struct Record {
+        void *a, *b;
+    };
     unsigned short vt, r1, r2, r3;
     union {
         L l;
         void* p;
-        struct {
-            void *a, *b;
-        } rec;
+        Record rec;
     };
 };
+static_assert(sizeof(VAR) == 24, "Expected the x64 VARIANT layout");
 struct NID {
     D cb;
     H hwnd;

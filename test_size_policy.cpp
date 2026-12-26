@@ -27,8 +27,9 @@ int main() {
     CAT_GAP = 228;
     layout.build();
     assert(layout.segment({1500, 400}, {2100, 400}));
-    assert(!freePosition({200, 0}, (Pos[]){{0, 0}}, 1, -1));
-    assert(freePosition({228, 0}, (Pos[]){{0, 0}}, 1, -1));
+    const Pos origin[] = {{0, 0}};
+    assert(!freePosition({200, 0}, origin, 1, -1));
+    assert(freePosition({228, 0}, origin, 1, -1));
     int frames = 0;
     for (int k = 0; k < 3; k++)
         for (int m = 0; m <= live::Sit; m++)

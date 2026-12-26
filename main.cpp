@@ -25,7 +25,10 @@ static u64 microclock() {
 static unsigned nextPixelRevision = 0;
 static u64 liveSpent = 0, lastSimUs = 0;
 static int drawRound = 0;
-extern "C" int _fltused = 0;
+#ifdef _WIN32
+extern "C" {
+int _fltused = 0;
+}
 extern "C" void* memset(void* p, int c, unsigned long long n) {
     auto q = (unsigned char*)p;
     while (n--)
@@ -39,6 +42,10 @@ extern "C" void* memcpy(void* p, const void* s, unsigned long long n) {
         *q++ = *r++;
     return p;
 }
+#else
+// Native regression tests use the host memory routines, including sanitizer hooks.
+#include <cstring>
+#endif
 static constexpr int MAXCAT = 8;
 static int S = 112, sizePreset = 1, monitorSize[ScreenLayout::MAX] = {112};
 static unsigned monitorDpi[ScreenLayout::MAX] = {96};
@@ -121,13 +128,6 @@ static int rnd(int n) {
 static int dist(float x, float y, float a, float b) {
     int dx = absI((int)(x - a)), dy = absI((int)(y - b));
     return maxI(dx, dy) + (dx < dy ? dx : dy) / 2;
-}
-static bool eq(const W* a, const W* b) {
-    while (*a && *a == *b) {
-        a++;
-        b++;
-    }
-    return *a == *b;
 }
 static void cp(W* d, const W* s, int n) {
     int i = 0;
@@ -439,7 +439,8 @@ static void state(Cat& c, int s, int ms, int goal = 0) {
     c.goal = goal;
 }
 static RECT work(POINT p) {
-    MON m = {sizeof(MON)};
+    MON m = {};
+    m.cb = sizeof(m);
     H h = MonitorFromPoint(p, 2);
     if (GetMonitorInfoW(h, &m))
         return m.work;
@@ -457,7 +458,8 @@ static unsigned dpiFor(H h) {
     return 96;
 }
 static B enumScreen(H h, H, RECT*, LP) {
-    MON m = {sizeof(MON)};
+    MON m = {};
+    m.cb = sizeof(m);
     if (GetMonitorInfoW(h, &m)) {
         int i = screens.n;
         screens.add(
@@ -981,7 +983,7 @@ static bool advance(Cat& c, float tx, float ty, float speed, float dt) {
         c.driveSpeed = 0;
     return d < 2 || pd(goal, p) < 2;
 }
-static void chase(Cat& c, int d) {
+static void chase(Cat& c) {
     if (count > 1) {
         Pos p = huntSlot[&c - cats];
         c.tx = p.x;
@@ -1135,7 +1137,7 @@ static void logic(Cat& c, int j, float dt) {
         }
         if (d > 110 && hunting && count == 1) {
             state(c, RUN, 6500, 1);
-            chase(c, d);
+            chase(c);
             return;
         }
         if (absF(cursor.x - c.x - 56 * unit) > 7 * unit)
@@ -1162,7 +1164,7 @@ static void logic(Cat& c, int j, float dt) {
                 state(c, IDLE, 400);
                 return;
             }
-            chase(c, d);
+            chase(c);
             float n = norm(cursor.x - c.x - 56 * unit, cursor.y - c.y - 70 * unit) / local,
                   to = norm(c.tx - c.x, c.ty - c.y) / local;
             if ((count == 1 && n <= 65) || (count > 1 && to < 5)) {
@@ -1198,7 +1200,7 @@ static void logic(Cat& c, int j, float dt) {
         }
         if (hunting && c.goal == 0) {
             state(c, RUN, 6500, 1);
-            chase(c, d);
+            chase(c);
             return;
         }
         bool reached = advance(c, c.tx, c.ty, c.state == RUN ? 310 : 95, dt);
@@ -1309,7 +1311,7 @@ static void logic(Cat& c, int j, float dt) {
                 state(c, CROUCH, 220 + rnd(250));
             else {
                 state(c, d > 115 || cursorSpeed > 5 ? RUN : WALK, 6500, 1);
-                chase(c, d);
+                chase(c);
             }
             return;
         }

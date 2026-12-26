@@ -328,7 +328,7 @@ struct WinDesktop {
             h = GetWindow(h, 2);
         return h == reference && !topmost(cat);
     }
-    bool present(Surface& s, const Frame& f, H screen, u64 now, bool active) {
+    bool present(Surface& s, const Frame& f, H screen, bool active) {
         H ref = choose(f);
         s.reference = ref;
         if (!deskLayer::canPresent(false, ref != nullptr, s.win && IsWindow(s.win))) {
