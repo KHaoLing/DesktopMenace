@@ -8,39 +8,6 @@ inline unsigned interval(bool paused, bool away, bool calm, Rendering mode = Nor
     // every cat has finished its sleep transition.
     return paused ? 0 : away && (calm || mode == Hidden) ? RestMs : ActiveMs;
 }
-// Detect a pointer drag that started on the desktop, then rebuild only our own
-// presentation windows after Explorer has had a short opportunity to settle.
-// No Explorer messages, hooks, reparenting or changes to cat simulation state.
-struct DesktopDragRecovery {
-    bool down = false, fromDesktop = false, moved = false, pending = false;
-    int startX = 0, startY = 0;
-    unsigned long long due = 0;
-    static constexpr unsigned SettleMs = 150;
-    bool update(unsigned long long now, bool pressed, bool desktopStart, int x, int y) {
-        if (pressed && !down) {
-            fromDesktop = desktopStart;
-            moved = false;
-            startX = x;
-            startY = y;
-        }
-        if ((down || pressed) && fromDesktop) {
-            const long long dx = (long long)x - startX, dy = (long long)y - startY;
-            if (dx >= 4 || dx <= -4 || dy >= 4 || dy <= -4)
-                moved = true;
-        }
-        if (!pressed && down && ((fromDesktop && moved) || pending)) {
-            pending = true;
-            due = now + SettleMs;
-        }
-        down = pressed;
-        if (!down && pending && now >= due) {
-            pending = false;
-            return true;
-        }
-        return false;
-    }
-    void reset() { *this = {}; }
-};
 // On an HWND, SetTimer with the same ID replaces the existing timer. Keep
 // the old tick source until replacement succeeds, so a failed 16/250 ms
 // change can be retried without the user having to pause and resume.

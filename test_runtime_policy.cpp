@@ -42,34 +42,5 @@ int main() {
     assert(interval(false, true, false, Reduced) == ActiveMs);
     assert(interval(false, true, true, Reduced) == RestMs);
     assert(interval(false, true, false, Hidden) == RestMs);
-    DesktopDragRecovery drag;
-    // Ordinary click, including a small amount of pointer jitter.
-    assert(!drag.update(100, true, true, 10, 10));
-    assert(!drag.update(120, false, false, 11, 11));
-    assert(!drag.update(300, false, false, 11, 11));
-    // A drag originating on an app never rebuilds the desktop surfaces.
-    assert(!drag.update(400, true, false, 10, 10));
-    assert(!drag.update(450, true, true, 100, 100));
-    assert(!drag.update(500, false, false, 100, 100));
-    assert(!drag.update(700, false, false, 100, 100));
-    // A desktop drag may end over a different window/monitor.
-    assert(!drag.update(800, true, true, 10, 10));
-    assert(!drag.update(850, true, false, 100, 100));
-    assert(!drag.update(900, false, false, 100, 100));
-    assert(!drag.update(1049, false, false, 100, 100));
-    assert(drag.update(1050, false, false, 100, 100));
-    assert(!drag.update(1100, false, false, 100, 100));
-    // Fast drag, observed only at press and release, and another press while pending.
-    assert(!drag.update(1200, true, true, 20, 20));
-    assert(!drag.update(1250, false, false, -100, 20));
-    assert(!drag.update(1300, true, false, -100, 20));
-    assert(!drag.update(1450, true, false, -100, 20));
-    assert(!drag.update(1500, false, false, -100, 20));
-    assert(!drag.update(1649, false, false, -100, 20));
-    assert(drag.update(1650, false, false, -100, 20));
-    assert(!drag.update(1700, true, true, 0, 0));
-    assert(!drag.update(1750, false, false, 10, 0));
-    drag.reset();
-    assert(!drag.update(2000, false, false, 10, 0));
-    puts("16/250ms cadence, desktop drag recovery, timer cancellation/retry and shutdown policy passed.");
+    puts("16/250ms cadence, timer cancellation/retry and shutdown policy passed.");
 }

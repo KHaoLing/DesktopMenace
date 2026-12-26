@@ -88,10 +88,13 @@ struct ScreenPresenter {
                     WinDesktop::hide(s);
                     s.stage = 1;
                     s.error = 0;
+                    desk.recordFailure(s, now);
                     continue;
                 }
-                if (!desk.ensure(s, instance, f, now, active))
+                if (!desk.ensure(s, instance, f, now, active)) {
+                    desk.recordFailure(s, now);
                     continue;
+                }
                 // Relative occlusion signature lets pure motion reuse its bitmap; a moved
                 // fragment crossing a screen edge or mask still needs a fresh upload.
                 unsigned sig = compositor::fragmentSignature(b, *tile, desk.masks, desk.maskCount);
@@ -103,6 +106,7 @@ struct ScreenPresenter {
                         s.stage = 9;
                         s.error = GetLastError();
                         t.cached = false;
+                        desk.recordFailure(s, now);
                         continue;
                     }
                     compositor::compose(s.pixels, s.width, b, tile, 1, desk.masks, desk.maskCount);
@@ -111,7 +115,7 @@ struct ScreenPresenter {
                     f.pixelsChanged = true;
                 }
                 t.box = b;
-                desk.present(s, f, dc, active);
+                if (!desk.present(s, f, dc, active)) desk.recordFailure(s, now);
             }
     }
 };
