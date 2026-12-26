@@ -239,6 +239,34 @@ int main() {
     const u64 begin = ms;
     finishIcons();
     assert(ms - begin == icons.TimeoutMs && releases == 2 && !owned && queue.size() == 2);
-    puts("Explorer simulation: delayed move/restore, pause, batch, retry, user edits, shutdown and PIDL "
-         "lifetime passed.");
+
+    // A full desktop snapshot and a full undo list still cost one scan and
+    // one submission. Simulate Explorer applying only eight items per poll.
+    queue.clear();
+    attach();
+    layout.clear();
+    for (int i = 0; i < icons.MaxItems; ++i)
+        layout.push_back({(i % 24) * 160 + 8, (i / 24) * 80 + 8});
+    const auto original = layout;
+    for (int i = 0; i < icons.MaxUndo; ++i)
+        moveAndConfirm(i);
+    assert(icons.saved == icons.MaxUndo && !icons.move({48, 48}, 1, ms));
+    scansBefore = scans;
+    callsBefore = requests;
+    restore(true);
+    assert(queue.size() == icons.MaxUndo);
+    while (!queue.empty()) {
+        for (int i = 0; i < 8 && !queue.empty(); ++i)
+            applyOne();
+        check(150);
+        assert((int)queue.size() == icons.saved && icons.restored + icons.saved == icons.MaxUndo);
+        assert(icons.busy() == !queue.empty());
+        assert(scans == scansBefore + 1 && requests == callsBefore + 1);
+    }
+    for (int i = 0; i < icons.MaxItems; ++i)
+        assert(icons.same(layout[i], original[i]));
+    finishIcons();
+    assert(!owned && releases == 3);
+    puts("Explorer simulation: delayed move/restore, pause, 64-item batch on 512 icons, retry, user edits, "
+         "shutdown and PIDL lifetime passed.");
 }
