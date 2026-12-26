@@ -602,10 +602,10 @@ struct Rig {
             resolveLarge(out, v);
             return;
         }
-        bool fx = hissFx > .05f;
-        if (fx)
+        bool hasHissEffects = hissFx > .05f;
+        if (hasHissEffects)
             resolveHissPlane(v);
-        auto read = [&](int x, int y) { return fx ? color[y*N+x] : sample(x,y); };
+        auto read = [&](int x, int y) { return hasHissEffects ? color[y*N+x] : sample(x,y); };
         for (int y = 0; y < W; y++)
             for (int x = 0; x < W; x++) {
                 unsigned a = read(x * 2, y * 2), b = read(x * 2 + 1, y * 2),
