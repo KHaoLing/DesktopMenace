@@ -6,6 +6,7 @@ Do not touch the mouse or keyboard during the test. Only GitHub-hosted Windows
 jobs may omit --interactive. Exit 77 means no interactive Explorer was available.
 """
 import argparse
+from collections import Counter
 import ctypes as c
 import ctypes.wintypes as w
 import os
@@ -63,7 +64,6 @@ bind(u, "WindowFromPoint", H, w.POINT)
 bind(u, "GetWindowRect", I, H, w.LPRECT)
 bind(u, "GetParent", H, H)
 bind(u, "GetWindowLongPtrW", c.c_ssize_t, H, I)
-bind(u, "GetForegroundWindow", H)
 bind(u, "GetWindow", H, H, I)
 bind(u, "IsWindowVisible", I, H)
 bind(u, "IsIconic", I, H)
@@ -101,6 +101,13 @@ def sprites(app):
     return [h for h in handles if cls(h) == 'DM.Sprite' and pid(h) == app.pid]
 
 
+# Fur/outline pairs from live_rig.h. Check a different coat in every
+# fragment so a single surviving cat cannot satisfy the eight-cat test.
+coats = [(0xf4a34c, 0x563026), (0xe88d43, 0x422d2c), (0xb68b66, 0x392823),
+         (0xfffbf2, 0x574e60), (0xf0d7b5, 0x372329), (0x8293ab, 0x2b3244),
+         (0x343036, 0x211e23), (0x343036, 0x171922)]
+
+
 def sample(rect):
     # Read only this sprite's on-screen rectangle. CAPTUREBLT includes layered HWNDs.
     width, height = rect.right - rect.left, rect.bottom - rect.top
@@ -118,8 +125,7 @@ def sample(rect):
             raise c.WinError(c.get_last_error())
         g.GdiFlush()
         rgb = [p & 0xffffff for p in (w.DWORD * (width * height)).from_address(bits.value)]
-        # Ginger coat and outline in live_rig.h, plus our solid blue cover window.
-        return rgb.count(0xf4a34c), rgb.count(0x563026), rgb.count(0x13579b), len(rgb)
+        return Counter(rgb), len(rgb)
     finally:
         g.SelectObject(dc, old)
         g.DeleteObject(bmp)
@@ -130,7 +136,8 @@ def sample(rect):
 def desktop_tree():
     # Log shell classes and bounds only. No titles, screenshots or user paths.
     def inspect(h, _):
-        if cls(h) in ('Progman', 'WorkerW', 'SHELLDLL_DefView', 'SysListView32', 'DM.Sprite'):
+        if (cls(h) in ('Progman', 'WorkerW', 'SHELLDLL_DefView', 'SysListView32', 'DM.Sprite')
+                and (u.IsWindowVisible(h) or cls(h) == 'DM.Sprite')):
             box = w.RECT()
             u.GetWindowRect(h, c.byref(box))
             print('Desktop:', cls(h), h, 'parent', u.GetParent(h), 'prev', cls(u.GetWindow(h, 3)),
@@ -151,21 +158,35 @@ def check(label, desktop):
         if app.poll() is not None:
             raise RuntimeError(f"Desktop Menace exited ({app.returncode})")
         minimized = bool(u.IsIconic(cover_hwnd))
-        ok = False
-        for h in sprites(app):
+        seen = set()
+        covered = 0
+        windows = sprites(app)
+        for h in windows:
             r = w.RECT()
             if not u.GetWindowRect(h, c.byref(r)):
                 continue
             visible = u.IsWindowVisible(h)
-            fur, ink, blue, n = sample(r)
-            last = (f"host={cls(u.GetParent(h)) or 'top-level'} visible={visible} "
-                    f"cover_minimized={minimized} ginger={fur} ink={ink} blue={blue}/{n}")
+            colors, n = sample(r)
+            parent = u.GetParent(h)
+            blue = colors[0x13579b]
+            last = (f"host={cls(parent) or 'top-level'} visible={visible} "
+                    f"cover_minimized={minimized} blue={blue}/{n}")
             if desktop:
-                ok = minimized and visible and fur >= 80 and ink >= 10
-            else:
-                ok = not minimized and blue > n * .55 and fur < 5 and ink < 5
-            if ok:
-                break
+                center = w.POINT((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                if not (visible and pid(parent) == shell_pid and cls(parent) == 'SHELLDLL_DefView'
+                        and pid(u.WindowFromPoint(center)) != app.pid):
+                    continue
+                for index, (fur, ink) in enumerate(coats[:count]):
+                    if colors[fur] >= 80 and colors[ink] >= 10:
+                        seen.add(index)
+                        break
+            elif (blue > n * .55 and
+                  all(colors[fur] < 5 and colors[ink] < 5 for fur, ink in coats[:count])):
+                covered += 1
+        if windows:
+            last = f"{count} cats, {last}, visible coats={sorted(seen)}, covered={covered}"
+        ok = (len(windows) == count and minimized == desktop and
+              (len(seen) == count if desktop else covered == count))
         hits = hits + 1 if ok else 0
         if hits == 3:
             print(f"PASS {label}  {last}", flush=True)
@@ -194,6 +215,35 @@ def send(*events):
 
 def win_d():
     send((0x5b, 0), (0x44, 0), (0x44, 2), (0x5b, 2))
+
+
+def show_from_taskbar():
+    # Click only an identified Show Desktop control. Some builds disable
+    # that corner by default. Use Shell.ToggleDesktop in that case.
+    x = u.GetSystemMetrics(0) - 2
+    y = u.GetSystemMetrics(1) - 12
+    at = w.POINT(x, y)
+    h = u.WindowFromPoint(at)
+    if pid(h) == shell_pid and cls(u.GetAncestor(h, 2)) == 'Shell_TrayWnd':
+        verified = cls(h) == 'TrayShowDesktopButtonWClass'
+        if not verified:
+            probe = """
+            $ErrorActionPreference = "Stop"
+            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
+            $a = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new(%d,%d))
+            if ($a.Current.AutomationId -ne 'ShowDesktopButton' -and
+                $a.Current.Name -ne 'Show desktop') {exit 1}
+            """
+            verified = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                                       probe % (x, y)], creationflags=subprocess.CREATE_NO_WINDOW,
+                                      timeout=10).returncode == 0
+        if verified and u.SetCursorPos(x, y) and u.WindowFromPoint(at) == h:
+            send((0, 2), (0, 4))
+            return "taskbar Show Desktop click"
+    subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command',
+                    '(New-Object -ComObject Shell.Application).ToggleDesktop()'],
+                   creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=10)
+    return "Shell.ToggleDesktop (no verified taskbar button)"
 
 
 def click_desktop():
@@ -246,7 +296,7 @@ def prevent_autostart():
 def run(folder):
     global cover, cover_hwnd, app
     exe = shutil.copy2(args.exe, folder)
-    (Path(folder) / 'DesktopMenace.ini').write_text('[cat]\nkind=2\ncount=1\nfollow=0\nspeed=0\nmischief=0\n')
+    (Path(folder) / 'DesktopMenace.ini').write_text('[cat]\nkind=2\ncount=' + str(count) + '\nfollow=0\nspeed=0\nmischief=0\n')
     cover = tk.Tk()
     cover.title('Win+D test cover')
     cover.configure(background='#13579b')
@@ -262,16 +312,30 @@ def run(folder):
             try:
                 check("ordinary window", False)
                 win_d()
-                desktop_tree()
                 check("first Win+D", True)
                 win_d()
                 check("restore", False)
                 win_d()
                 check("repeat Win+D", True)
-                click_desktop()
-                check("desktop click", True)
+                if count == 1:
+                    click_desktop()
+                    check("desktop click", True)
+                else:
+                    # Lose one of our own presentation windows while the
+                    # desktop is raised. No Explorer window is modified.
+                    sprite = sprites(app)[0]
+                    if pid(sprite) != app.pid or not u.PostMessageW(sprite, 0x10, 0, 0):
+                        raise RuntimeError("Could not close the test sprite")
+                    check("rebuild lost child", True)
+                    if sprite in sprites(app):
+                        raise RuntimeError("Lost child was not replaced")
                 win_d()
-                check("restore after click", False)
+                check("second restore", False)
+                if count == 1:
+                    entry = show_from_taskbar()
+                    check(entry, True)
+                    win_d()
+                    check("restore from shell", False)
             finally:
                 try:
                     if u.IsIconic(cover_hwnd):
@@ -306,5 +370,6 @@ import tkinter as tk
 u.SetThreadDpiAwarenessContext(H(-4))
 print("Windows build", sys.getwindowsversion().build, flush=True)
 with tempfile.TemporaryDirectory() as tmp, prevent_autostart():
-    run(tmp)
+    for count in (1, 8):
+        run(tmp)
 print("PASS Win+D desktop integration")

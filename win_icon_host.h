@@ -80,13 +80,6 @@ struct IconHost {
         }
         return false;
     }
-    bool position(int x, int y, int w, int h, POINT& origin) const {
-        origin = {x, y};
-        RECT client = {};
-        return ScreenToClient(parent(), &origin) && GetClientRect(parent(), &client) &&
-               origin.x >= client.left && origin.y >= client.top &&
-               origin.x + w <= client.right && origin.y + h <= client.bottom;
-    }
     H create(H instance, int w, int h, u32& error) const {
         // Different DPI contexts on a cross-process CreateWindow can reset
         // DPI awareness for the whole process. Match Explorer only for this call.

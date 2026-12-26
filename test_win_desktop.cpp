@@ -26,6 +26,8 @@ static Win shell = {L"Progman", {0, 0, 2560, 1440}},
 static H foreground = &shell, switchTo = nullptr;
 static bool failChild = false;
 static Win view = {L"SHELLDLL_DefView", {0, 0, 3840, 1080}};
+static Win iconList = {L"SysListView32", {0, 0, 3840, 1080}};
+static Win otherView = {L"SHELLDLL_DefView", {0, 0, 3840, 1080}};
 static H dpiContext = &app;
 static H hostContext(H) { return &shell; }
 static H setContext(H next) {
@@ -76,8 +78,9 @@ H FindWindowExW(H parent, H after, const W* cls, const W*) {
         }
         return nullptr;
     }
-    if (parent && parent == view.parent && view.alive && !std::wcscmp(cls, view.cls))
-        return &view;
+    for (auto child : {&view, &otherView, &iconList})
+        if (parent && parent == child->parent && child->alive && !std::wcscmp(cls, child->cls))
+            return child;
     return parent == iconHost && std::wcscmp(cls, L"SHELLDLL_DefView") == 0 ? iconHost : nullptr;
 }
 H GetForegroundWindow() {
@@ -147,7 +150,8 @@ B GetWindowRect(H h, RECT* r) {
 H GetAncestor(H h, U flag) {
     if (!h) return nullptr;
     if (flag == 1) return w(h)->parent;
-    return w(h)->parent ? w(h)->parent : h;
+    while (w(h)->parent) h = w(h)->parent;
+    return h;
 }
 B GetClientRect(H h, RECT* r) {
     auto box = w(h)->rect;
@@ -171,7 +175,7 @@ H CreateWindowExW(D ex, const W* cls, const W*, D style, I x, I y, I ww, I hh, H
     if (parent) {
         assert((style & 0xc0000000u) == 0x40000000u);
         assert((ex & 0x08080024) == 0x08080024);
-        assert(parent == view.parent && dpiContext == &shell);
+        assert((parent == view.parent || parent == &view || parent == otherView.parent) && dpiContext == &shell);
         if (failChild) return nullptr;
     } else {
         assert(style == 0x80000000u && (ex & 0x080800a0) == 0x080800a0);
@@ -631,6 +635,16 @@ int main() {
     tick(5100, true);
     checkChildren(&actual);
     assert(placements == initialMoves + 8 && creates == initialCreates && uploads == initialUploads);
+    // A one-frame shrink on monitor 2 must not force monitor 1 back into
+    // the popup path while the taskbar has focus and an app is behind it.
+    actual.rect.right = 1920;
+    foreground = &task;
+    tick(5101, false);
+    assert(first.shown && first.win == original && !screens.screen[1].tile[1].surface.shown);
+    actual.rect.right = 3840;
+    tick(5102, false);
+    checkChildren(&actual);
+    assert(first.win == original);
     actual.shown = false;
     screens.suspend();
     actual.shown = true;
@@ -692,13 +706,42 @@ int main() {
     failChild = true;
     tick(5200, true, 1);
     assert(dpiContext == &app && !first.shown && first.stage == 2 && desk.lastChildError == 123);
+    tick(5201, true, 1);
+    tick(5202, true, 1);
     failChild = false;
     tick(5216, true, 1);
     assert(first.shown && !first.parent && !desk.childMode && !topmost(first.win));
     assert(w(first.win)->opaque == 112 * 112 && desk.directlyAbove(first.win, &shell));
-    tick(35200, true, 1);
+    tick(35202, true, 1);
     assert(first.shown && first.parent == &shell && w(first.win)->opaque == 112 * 112);
     screens.clear();
+    // A live DefView can be transferred as a unit between shell windows.
+    // When possible keep the same child inside that view through Win+D.
+    screens.configure(pair, 2);
+    iconList.parent = &view;
+    children = {&view, &iconList};
+    order = {&task, &shell, &actual, &secondary};
+    desk.reset();
+    tick(36000, true, 1);
+    assert(first.shown && first.parent == &view && desk.icons.aboveView(first.win));
+    original = first.win;
+    view.parent = &actual;
+    foreground = &actual;
+    tick(36010, true, 1);
+    assert(first.shown && first.win == original && desk.icons.root == &actual);
+    iconList.shown = false;
+    tick(36020, true, 1);
+    assert(first.shown && first.win == original);
+    // During a shell handoff the old view may still exist but be hidden.
+    actual.shown = false;
+    otherView.parent = &shell;
+    children.push_back(&otherView);
+    tick(36030, true, 1);
+    assert(first.shown && first.parent == &shell && !IsWindow(original));
+    screens.clear();
+    children = {&view};
+    otherView.parent = iconList.parent = nullptr;
+    actual.shown = true;
     // A view belonging to some other process cannot authorize attachment.
     view.pid = 8;
     assert(!IconHost::find(&shell, 1).root);

@@ -25,7 +25,7 @@ struct Surface {
     H reference, parent;
     u64 nextCreate, nextRecover;
     u32 error;
-    int stage, shown, positionOp;
+    int stage, shown, positionOp, childFailures;
     unsigned cloaked;
     int presentedX, presentedY;
     bool uploaded;
@@ -43,6 +43,8 @@ struct WinDesktop {
     H anchor = nullptr;
     IconHost icons;
     bool childMode = false;
+    POINT clientOrigin = {};
+    RECT clientBounds = {};
     H failedView = nullptr;
     u64 retryChildAt = 0;
     int lastChildStage = 0;
@@ -59,16 +61,22 @@ struct WinDesktop {
     H zBlocker = nullptr;
     H positionAfter = nullptr;
     W lastPositionAfter[64] = {};
-    void recordFailure(const Surface& s, u64 now) {
+    void recordFailure(Surface& s, u64 now) {
         if (!s.stage) return;
-        // A rejected child window should not strand the user with no cats.
-        // Use the compatibility path on the next frame, then retry the
-        // real host after a cooldown or immediately on a new Explorer view.
-        if (childMode && (s.stage == 2 || s.stage == 3 || s.stage == 4 || s.stage == 10)) {
-            failedView = icons.view;
-            retryChildAt = now + 30000;
+        // A transient resize / reparent must not disable the desktop path
+        // on other displays. Only repeated failures on one tile in a stable
+        // desktop can trigger compatibility mode. Retry on a new view.
+        if (childMode && (s.stage == 2 || s.stage == 3 || s.stage == 4 || s.stage == 10) &&
+            icons.matches(shell, shellPid) && icons.visible()) {
             lastChildStage = s.stage;
             lastChildError = s.error;
+            if (++s.childFailures >= 3) {
+                failedView = icons.view;
+                retryChildAt = now + 30000;
+                s.childFailures = 0;
+            }
+        } else {
+            s.childFailures = 0;
         }
         lastStage = s.stage;
         lastError = s.error;
@@ -145,6 +153,12 @@ struct WinDesktop {
                 // Win+D can lift the whole desktop above unminimizable windows.
                 // The shell owns clipping here. Never include a top-level app
                 // in the child's alpha mask, regardless of current focus.
+                clientOrigin = {};
+                if (!GetClientRect(icons.parent(), &clientBounds) ||
+                    !ScreenToClient(icons.parent(), &clientOrigin)) {
+                    nextScan = 0;
+                    return;
+                }
                 childMode = true;
                 anchor = icons.root;
                 maskComplete = true;
@@ -235,6 +249,7 @@ struct WinDesktop {
             DestroyWindow(s.win);
         s.win = nullptr;
         s.reference = s.parent = nullptr;
+        s.childFailures = 0;
         s.shown = 0;
         s.uploaded = false;
         s.nextCreate = 0;
@@ -438,8 +453,9 @@ struct WinDesktop {
             nextScan = 0;
             return false;
         };
-        POINT origin = {};
-        if (!attached() || !icons.position(f.x, f.y, f.w, f.h, origin))
+        POINT origin = {f.x + clientOrigin.x, f.y + clientOrigin.y};
+        if (!attached() || origin.x < clientBounds.left || origin.y < clientBounds.top ||
+            origin.x + f.w > clientBounds.right || origin.y + f.h > clientBounds.bottom)
             return invalid();
         // ULW's destination is screen-relative. Move only via SetWindowPos
         // in parent client coordinates, including on negative-origin monitors.
@@ -464,6 +480,7 @@ struct WinDesktop {
             if (!attached() || !IsWindowVisible(s.win) || (raise && !icons.aboveView(s.win)))
                 return invalid();
         }
+        s.childFailures = 0;
         s.presentedX = origin.x;
         s.presentedY = origin.y;
         s.shown = 1;
