@@ -40,6 +40,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Verify on disposable, interactive Explorer desktops, never a self-hosted runner.
+  desktop-test:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    needs: test-and-build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopMenace-Windows-x64
+          path: build-output
+      - name: Check Win+D, application occlusion and a desktop click
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build-output/DesktopMenace-*.exe
+          if (@($exe).Count -ne 1) { throw 'Expected exactly one executable' }
+          python tools/check_win_d.py $exe.FullName --interactive
+          if ($LASTEXITCODE -eq 77) {
+            'Win+D skipped. No interactive Explorer desktop.' >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          exit $LASTEXITCODE
+
   # Explicitly authorized v1.7 release. Only the intended main update may
   # publish; later pushes and pull requests cannot publish this release.
   release-v1-7:
