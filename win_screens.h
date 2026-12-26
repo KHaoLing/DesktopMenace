@@ -55,7 +55,7 @@ struct ScreenPresenter {
     }
     void present(WinDesktop& desk, const compositor::Tile* tiles, int count, H instance, H dc, u64 now,
                  bool active) {
-        desk.prepareOcclusion();
+        desk.prepareOcclusion(now, active);
         for (int i = 0; i < n; i++)
             for (int j = 0; j < 8; j++) {
                 auto& m = screen[i];
@@ -83,7 +83,6 @@ struct ScreenPresenter {
                 }
                 t.unusedSince = 0;
                 Frame f = {b.l, b.t, b.r - b.l, b.b - b.t, false};
-                s.reference = desk.anchor;
                 if (!desk.choose(f)) {
                     WinDesktop::hide(s);
                     s.stage = 1;
@@ -110,12 +109,16 @@ struct ScreenPresenter {
                         continue;
                     }
                     compositor::compose(s.pixels, s.width, b, tile, 1, desk.masks, desk.maskCount);
-                    t.signature = sig;
-                    t.cached = true;
                     f.pixelsChanged = true;
                 }
                 t.box = b;
-                if (!desk.present(s, f, dc, active)) desk.recordFailure(s, now);
+                // An early rejection can leave the previous bitmap installed
+                // even though compose() has written a new one in memory.
+                t.cached = desk.present(s, f, dc, active);
+                if (t.cached)
+                    t.signature = sig;
+                else
+                    desk.recordFailure(s, now);
             }
     }
 };

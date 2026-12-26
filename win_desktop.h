@@ -1,34 +1,20 @@
 #pragma once
-#include "winmini.h"
+#include "win_icon_host.h"
 #include "desktop_layer.h"
 #include "platform_surface.h"
 #include "screen_compositor.h"
 #include "zorder_policy.h"
 // Windows presentation backend. No SetParent or undocumented shell messages.
-// Shell handles (including a read-only icon-view lookup) are never modified.
+// The primary path draws in Explorer's desktop subtree. Independent popups
+// are reserved for hosts without a usable layered-child implementation.
 namespace platform {
 constexpr U NOACTIVATE = 0x10, NOSIZE = 1, NOMOVE = 2, NOZORDER = 4, NOOWNERZORDER = 0x200, SHOW = 0x40;
 constexpr long long EX_TOPMOST = 8;
 inline H notTopmost() {
     return (H)(LP)-2;
 }
-inline bool sameClass(H h, const W* target) {
-    if (!h)
-        return false;
-    W name[64] = {};
-    if (!GetClassNameW(h, name, 64))
-        return false;
-    int i = 0;
-    while (name[i] && name[i] == target[i])
-        i++;
-    return name[i] == target[i];
-}
 inline bool catWindow(H h) {
     return sameClass(h, L"DM.Sprite");
-}
-inline unsigned cloak(H h) {
-    D d = 0;
-    return h && DwmGetWindowAttribute(h, 14, &d, sizeof(d)) >= 0 ? (unsigned)d : 0;
 }
 inline bool topmost(H h) {
     return h && (GetWindowLongPtrW(h, -20) & EX_TOPMOST) != 0;
@@ -36,10 +22,10 @@ inline bool topmost(H h) {
 struct Surface {
     H win, dc, bmp, old;
     u32* pixels;
-    H reference;
+    H reference, parent;
     u64 nextCreate, nextRecover;
     u32 error;
-    int stage, shown, positionOp;
+    int stage, shown, positionOp, childFailures;
     unsigned cloaked;
     int presentedX, presentedY;
     bool uploaded;
@@ -55,6 +41,14 @@ struct WinDesktop {
     u64 nextScan = 0;
     H prevForeground = nullptr;
     H anchor = nullptr;
+    IconHost icons;
+    bool childMode = false;
+    POINT clientOrigin = {};
+    RECT clientBounds = {};
+    H failedView = nullptr;
+    u64 retryChildAt = 0;
+    int lastChildStage = 0;
+    u32 lastChildError = 0;
     deskLayer::Rect masks[MaxMasks];
     H maskWindows[MaxMasks];
     int maskCount = 0;
@@ -67,8 +61,23 @@ struct WinDesktop {
     H zBlocker = nullptr;
     H positionAfter = nullptr;
     W lastPositionAfter[64] = {};
-    void recordFailure(const Surface& s, u64 now) {
+    void recordFailure(Surface& s, u64 now) {
         if (!s.stage) return;
+        // A transient resize / reparent must not disable the desktop path
+        // on other displays. Only repeated failures on one tile in a stable
+        // desktop can trigger compatibility mode. Retry on a new view.
+        if (childMode && (s.stage == 2 || s.stage == 3 || s.stage == 4 || s.stage == 10) &&
+            icons.matches(shell, shellPid) && icons.visible()) {
+            lastChildStage = s.stage;
+            lastChildError = s.error;
+            if (++s.childFailures >= 3) {
+                failedView = icons.view;
+                retryChildAt = now + 30000;
+                s.childFailures = 0;
+            }
+        } else {
+            s.childFailures = 0;
+        }
         lastStage = s.stage;
         lastError = s.error;
         lastMaskCount = maskCount;
@@ -84,13 +93,8 @@ struct WinDesktop {
     bool desktop(H h) const {
         if (!h)
             return false;
-        if (h == shell && IsWindow(h))
-            return true;
-        if (!sameClass(h, L"Progman") && !sameClass(h, L"WorkerW"))
-            return false;
-        D pid = 0;
-        GetWindowThreadProcessId(h, &pid);
-        return shellPid && pid == shellPid;
+        return (h == shell || sameClass(h, L"Progman") || sameClass(h, L"WorkerW")) &&
+               belongsTo(h, shellPid);
     }
     void refresh(u64 now, H foreground, bool force = false) {
         if (!force && now < nextScan && foreground == prevForeground)
@@ -99,12 +103,17 @@ struct WinDesktop {
         prevForeground = foreground;
         maskComplete = false;
         shell = GetShellWindow();
-        if (!shell)
-            shell = FindWindowW(L"Progman", nullptr);
         shellPid = 0;
         if (shell)
             GetWindowThreadProcessId(shell, &shellPid);
-        // The compositor takes one fresh Z-order snapshot when presenting.
+        // At logon the view can precede its list, especially with startup
+        // enabled. Upgrade a provisional root as soon as that list exists.
+        if (!icons.list || !icons.matches(shell, shellPid) || !icons.visible())
+            icons = IconHost::find(shell, shellPid);
+        if (failedView != icons.view) {
+            failedView = nullptr;
+            retryChildAt = 0;
+        }
     }
     bool desktopForeground(H fg) const {
         if (!fg)
@@ -121,13 +130,46 @@ struct WinDesktop {
         return h && IsWindow(h) && desktop(h) && IsWindowVisible(h) && !topmost(h) && !IsIconic(h) &&
                !cloak(h);
     }
-    H choose(const Frame&) const { return maskComplete && reliable(anchor) ? anchor : nullptr; }
-    void prepareOcclusion() {
+    H choose(const Frame&) const {
+        if (!maskComplete)
+            return nullptr;
+        if (childMode)
+            return anchor;
+        return reliable(anchor) ? anchor : nullptr;
+    }
+    void prepareOcclusion(u64 now = 0, bool active = false) {
+        childMode = false;
         anchor = nullptr;
         maskCount = 0;
         maskComplete = false;
-        if (!shell)
+        if (!shell || !belongsTo(shell, shellPid))
             return;
+        // A DefView handoff can precede the foreground notification.
+        // Re-resolve its root now so the same child can remain on-screen.
+        if (icons.root && !icons.matches(shell, shellPid))
+            refresh(now, prevForeground, true);
+        if (!shell || !shellPid)
+            return;
+        if (icons.root) {
+            if (!icons.visible())
+                return;
+            if (now >= retryChildAt) {
+                // Win+D can lift the whole desktop above unminimizable windows.
+                // The shell owns clipping here. Never include a top-level app
+                // in the child's alpha mask, regardless of current focus.
+                clientOrigin = {};
+                if (!GetClientRect(icons.parent(), &clientBounds) ||
+                    !ScreenToClient(icons.parent(), &clientOrigin)) {
+                    nextScan = 0;
+                    return;
+                }
+                childMode = true;
+                anchor = icons.root;
+                maskComplete = true;
+                return;
+            }
+        }
+        // Compatibility path for desktops that cannot host child surfaces.
         // Progman and the icon-host WorkerW are both trusted desktop roots.
         // Select the first (highest in actual Z order) among these roots, not
         // whichever has the icon view. Show Desktop can swap their ordering.
@@ -171,6 +213,12 @@ struct WinDesktop {
                 return;
             h = next;
         }
+        // A raised foreground desktop can have WS_VISIBLE applications
+        // behind it. Keep the foreground race checks in present().
+        if (!h && rank == 2 && active && desktopForeground(GetForegroundWindow())) {
+            maskCount = 0;
+            masksValid = true;
+        }
         maskComplete = !h && anchor != nullptr && masksValid;
     }
     void reset() {
@@ -178,20 +226,34 @@ struct WinDesktop {
         prevForeground = nullptr;
         shell = nullptr;
         shellPid = 0;
+        icons = {};
+        childMode = false;
+        failedView = nullptr;
+        retryChildAt = 0;
         anchor = nullptr;
         maskCount = 0;
         maskComplete = false;
     }
+    static bool owned(H h) {
+        // A destroyed Explorer child can leave a handle that is later reused.
+        return h && IsWindow(h) && belongsTo(h, GetCurrentProcessId()) && catWindow(h);
+    }
     static void hide(Surface& s) {
-        if (s.win && IsWindow(s.win) && IsWindowVisible(s.win))
+        // IsWindowVisible also checks the ancestors. A hidden desktop can
+        // still contain a WS_VISIBLE child that would reappear after pause.
+        if (owned(s.win) && (s.shown || (GetWindowLongPtrW(s.win, -16) & 0x10000000))) {
             ShowWindow(s.win, 0);
+            if (GetWindowLongPtrW(s.win, -16) & 0x10000000)
+                closeWindow(s);
+        }
         s.shown = 0;
     }
     static void closeWindow(Surface& s) {
-        if (s.win && IsWindow(s.win))
+        if (owned(s.win))
             DestroyWindow(s.win);
         s.win = nullptr;
-        s.reference = nullptr;
+        s.reference = s.parent = nullptr;
+        s.childFailures = 0;
         s.shown = 0;
         s.uploaded = false;
         s.nextCreate = 0;
@@ -254,8 +316,30 @@ struct WinDesktop {
         return true;
     }
     bool ensure(Surface& s, H instance, const Frame& f, u64 now, bool active) {
-        if (s.win && !IsWindow(s.win))
+        H parent = childMode ? icons.parent() : nullptr;
+        if (s.win && (!owned(s.win) || s.parent != parent ||
+                      (parent && GetAncestor(s.win, 1) != parent)))
             closeWindow(s);
+        s.reference = anchor;
+        if (childMode) {
+            if (!s.win) {
+                if (!icons.matches(shell, shellPid)) {
+                    nextScan = 0;
+                    s.stage = 1;
+                    s.error = 0;
+                    return false;
+                }
+                s.win = icons.create(instance, f.w, f.h, s.error);
+                if (!s.win) {
+                    s.stage = 2;
+                    return false;
+                }
+                s.parent = parent;
+                s.shown = 0;
+                s.uploaded = false;
+            }
+            return true;
+        }
         if (s.win) {
             s.cloaked = cloak(s.win);
             if (s.cloaked) {
@@ -346,6 +430,68 @@ struct WinDesktop {
         if (blocker) *blocker = r.window;
         return r.ok;
     }
+    static bool upload(Surface& s, const Frame& f, H screen, const POINT* dst) {
+        if (!f.pixelsChanged && s.uploaded)
+            return true;
+        POINT src = {0, 0};
+        SIZE size = {f.w, f.h};
+        BLEND blend = {0, 0, 255, 1};
+        if (!UpdateLayeredWindow(s.win, screen, dst, &size, s.dc, &src, 0, &blend, 2)) {
+            s.stage = 4;
+            s.error = GetLastError();
+            s.uploaded = false;
+            hide(s);
+            return false;
+        }
+        s.uploaded = true;
+        return true;
+    }
+    bool presentChild(Surface& s, const Frame& f, H screen) {
+        auto attached = [&] {
+            return owned(s.win) && s.parent == icons.parent() && GetAncestor(s.win, 1) == s.parent;
+        };
+        auto invalid = [&] {
+            hide(s);
+            s.stage = 10;
+            s.error = 0;
+            nextScan = 0;
+            return false;
+        };
+        POINT origin = {f.x + clientOrigin.x, f.y + clientOrigin.y};
+        if (!attached() || origin.x < clientBounds.left || origin.y < clientBounds.top ||
+            origin.x + f.w > clientBounds.right || origin.y + f.h > clientBounds.bottom)
+            return invalid();
+        // ULW's destination is screen-relative. Move only via SetWindowPos
+        // in parent client coordinates, including on negative-origin monitors.
+        if (!upload(s, f, screen, nullptr))
+            return false;
+        bool show = !s.shown || !IsWindowVisible(s.win);
+        bool move = show || origin.x != s.presentedX || origin.y != s.presentedY;
+        bool raise = !icons.aboveView(s.win);
+        if (show || move || raise) {
+            U flags = NOACTIVATE | NOOWNERZORDER | NOSIZE;
+            if (!raise) flags |= NOZORDER;
+            if (!move) flags |= NOMOVE;
+            if (show) flags |= SHOW;
+            s.positionOp = 5;
+            // HWND_TOP affects siblings only. Never raise or alter Explorer.
+            if (!SetWindowPos(s.win, nullptr, origin.x, origin.y, 0, 0, flags)) {
+                s.stage = 3;
+                s.error = GetLastError();
+                hide(s);
+                return false;
+            }
+            if (!attached() || !IsWindowVisible(s.win) || (raise && !icons.aboveView(s.win)))
+                return invalid();
+        }
+        s.childFailures = 0;
+        s.presentedX = origin.x;
+        s.presentedY = origin.y;
+        s.shown = 1;
+        s.stage = 0;
+        s.error = 0;
+        return true;
+    }
     bool present(Surface& s, const Frame& f, H screen, bool active) {
         H ref = choose(f);
         zBlocker = nullptr;
@@ -358,6 +504,8 @@ struct WinDesktop {
             s.error = 0;
             return false;
         }
+        if (childMode)
+            return presentChild(s, f, screen);
         // Below-anchor windows are masked by the shared compositor.
         if (!foregroundSafe(ref, f)) {
             hide(s);
@@ -384,17 +532,9 @@ struct WinDesktop {
         bool shown = s.shown && IsWindowVisible(s.win);
         bool move = !shown || f.x != s.presentedX || f.y != s.presentedY;
         if (f.pixelsChanged || !s.uploaded) {
-            POINT dst = {f.x, f.y}, src = {0, 0};
-            SIZE size = {f.w, f.h};
-            BLEND b = {0, 0, 255, 1};
-            if (!UpdateLayeredWindow(s.win, screen, &dst, &size, s.dc, &src, 0, &b, 2)) {
-                s.stage = 4;
-                s.error = GetLastError();
-                s.uploaded = false;
-                hide(s);
+            POINT dst = {f.x, f.y};
+            if (!upload(s, f, screen, &dst))
                 return false;
-            }
-            s.uploaded = true;
             move = false;
         }
         // Even if the bitmap and position did not change, recheck native Z order.

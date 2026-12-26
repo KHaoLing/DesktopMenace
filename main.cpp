@@ -1424,7 +1424,22 @@ static void action(int cmd) {
             while (i && n < 511) info[n++] = digits[--i];
             info[n] = 0;
         };
-        add(L"最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
+        int visibleTiles = 0;
+        for (int i = 0; i < presenter.n; ++i)
+            for (const auto& t : presenter.screen[i].tile)
+                visibleTiles += t.surface.shown != 0;
+        add(L"显示方式  ");
+        add(!desktop.anchor ? L"等待桌面" : desktop.childMode ? L"桌面子窗口" : L"兼容模式");
+        W host[64] = {};
+        if (desktop.anchor) GetClassNameW(desktop.anchor, host, 64);
+        if (host[0]) { add(L" / "); add(host); }
+        if (desktop.childMode && desktop.icons.list) add(L" / 图标视图");
+        add(L"\n已提交的画面片段  "); number((u64)visibleTiles);
+        if (desktop.lastChildStage) {
+            add(L"\n上次子窗口异常  "); number((u64)desktop.lastChildStage);
+            add(L" / "); number(desktop.lastChildError);
+        }
+        add(L"\n最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
         add(L"\nError: "); number(desktop.lastError);
         if (desktop.lastPositionOp) {
             add(L"\nPosition op: ");
@@ -1434,6 +1449,7 @@ static void action(int cmd) {
                     add(desktop.lastPositionAfter[0] ? desktop.lastPositionAfter : L"HWND_TOP / unknown"); break;
             case 3: add(L"Move only"); break;
             case 4: add(L"Show only"); break;
+            case 5: add(L"Place desktop child"); break;
             }
         }
         add(L"\nAnchor: "); add(desktop.lastAnchor[0] ? desktop.lastAnchor : L"(none)");
@@ -1447,7 +1463,7 @@ static void action(int cmd) {
         break;
     }
     case 50:
-        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7.1-test1\n\n几只生活在你电脑里的猫。",
+        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7.1-test3\n\n几只生活在你电脑里的猫。",
                     L"关于桌面小恶霸", 0x40);
         break;
     default:

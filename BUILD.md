@@ -15,7 +15,7 @@ Run from the source directory:
 python3 build.py
 ~~~
 
-On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.7.1-test1.exe`.
+On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.7.1-test3.exe`.
 
 ## Tests
 
@@ -46,3 +46,34 @@ GitHub Actions runs the native regression suite and cross-compiles the Windows x
 
 Use the tray display diagnostics when investigating desktop integration issues.
 
+
+## Show Desktop regression
+
+The normal rendering target is the Explorer desktop's `SHELLDLL_DefView`, above its
+`SysListView32`. Only accept an icon view under the shell's own Progman or top-level
+WorkerW. Explorer may move the view between these roots during Win+D. The program
+creates its own click-through layered child inside the view and leaves Explorer's
+styles, focus, parenting and global window order alone. The hidden controller stays
+independent. A missing list during logon is probed again. Repeated child API failures
+can temporarily select the guarded popup compatibility path.
+
+The native suite simulates root changes, delayed list creation, occlusion, lost and
+recycled handles, monitor offsets and cache recovery. A separate Windows test runs
+after the Linux build on pull requests and manual workflow runs. It uses the exact
+built EXE on disposable Windows Server 2022 and 2025 runners. An unavailable
+interactive Explorer session is reported as a skip, not desktop evidence.
+
+To repeat on an idle, unlocked Windows test desktop with 64-bit Python and Tk:
+
+~~~powershell
+python tools/check_win_d.py ..\DesktopMenace-v1.7.1-test3.exe --interactive
+~~~
+
+Use one display with the default desktop and no other Desktop Menace instance.
+The test sends Win+D, clicks a verified blank desktop location and uses the taskbar
+button if identified, otherwise the shell toggle. It checks the actual screen pixels
+for the one- and eight-cat cases and discards the samples. No screenshots are saved.
+It uses a temporary INI and temporarily sets the first-run marker if absent to avoid
+enabling startup. It restores the marker on normal test teardown. Exit 77 means the
+interactive test could not run. Mixed DPI, multiple displays and Explorer restarts
+still warrant separate testing on client Windows.

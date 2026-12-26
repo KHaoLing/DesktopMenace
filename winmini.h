@@ -99,6 +99,7 @@ API u64 GetTickCount64();
 API void ExitProcess(U);
 API H CreateMutexW(void*, B, const W*);
 API D GetLastError();
+API D GetCurrentProcessId();
 API B CloseHandle(H);
 API H CreateFileW(const W*, D, D, void*, D, D, H);
 API B CreateDirectoryW(const W*, void*);
