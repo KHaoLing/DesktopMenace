@@ -12,8 +12,11 @@ int main() {
     using namespace sizing;
     assert(sizing::pixels(96, 1) == 112 && sizing::pixels(144, 1) == 168 && sizing::pixels(192, 1) == 224 &&
            sizing::pixels(240, 1) == 280);
-    assert(sizing::pixels(96, 0) == 84 && sizing::pixels(96, 2) == 140 && sizing::pixels(96, 3) == 168 &&
+    assert(sizing::pixels(96, 0) == 84 && sizing::pixels(96, 2) == 112 && sizing::pixels(96, 3) == 112 &&
            sizing::pixels(384, 3) == 336);
+    assert(normalizePreset(0) == 0 && normalizePreset(1) == 1 && normalizePreset(2) == 1 &&
+           normalizePreset(3) == 1 && normalizePreset(-1) == 1 && normalizePreset(99) == 1);
+    assert(sizing::pixels(144, 0) == 126 && sizing::pixels(192, 0) == 168);
     assert(sizing::pixels(0, 1) == 112 && fit(800, 600) < 224);
     for (int size : {84, 112, 168, 224, 280, 336}) {
         int reserved = 336;

@@ -1,6 +1,7 @@
 """Build and run the native regression tests on Linux. No external Python packages."""
 
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -32,6 +33,8 @@ def main():
                 subprocess.run([cxx, *flags, *extra, str(source), "-o", str(out)], check=True)
                 subprocess.run([str(out)], check=True)
             print(f"{cxx} passed {len(sources)} tests.", flush=True)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            subprocess.run(["python3", str(root / "tools" / "hiss_review.py"), "--cxx", options.cxx[0], "--out", str(root / "build-output")], check=True)
 
 
 if __name__ == "__main__":
