@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
     assert(firstMask == 255 && different);
     FILE* f = argc > 1 ? fopen(argv[1], "wb") : nullptr;
     int count = 0;
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < live::CoatCount; k++)
         for (int mode = 0; mode <= Sit; mode++)
             for (int i = 0; i < 16; i++)
                 for (int t = 0; t < 5; t++) {

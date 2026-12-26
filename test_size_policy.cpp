@@ -56,7 +56,7 @@ int main() {
     assert(!freePosition({200, 0}, origin, 1, -1));
     assert(freePosition({228, 0}, origin, 1, -1));
     int frames = 0;
-    for (int k = 0; k < 3; k++)
+    for (int k = 0; k < live::CoatCount; k++)
         for (int m = 0; m <= live::Sit; m++)
             for (int i = 0; i < 16; i++) {
                 auto p = live::makePose(m, 4, i + .2f, .5f, .2f);

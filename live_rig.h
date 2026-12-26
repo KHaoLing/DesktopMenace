@@ -78,12 +78,26 @@ inline V unit(V a) {
     return a * (1 / sqrtf(dot(a, a)));
 }
 #include "pose.h"
+// The first three indices are stable settings from v1.5. Keep the ordering
+// deterministic so adding/removing a cat never changes its companions.
+enum Coat { Black, Tuxedo, Ginger, Calico, Tabby, White, Siamese, Blue, CoatCount };
+constexpr int coatFor(int first, int index) {
+    return (first + index) % CoatCount;
+}
 struct Pal {
     unsigned fur, ink, mark, eye, pink, cream;
 };
-constexpr Pal palettes[3] = {{0x343036, 0x211e23, 0x4a444a, 0xf4c867, 0xe99ba0, 0xf5ebdb},
-                             {0x343036, 0x211e23, 0x4a444a, 0xf4c867, 0xe99ba0, 0xfff0df},
-                             {0xf4a34c, 0x563026, 0xd27a35, 0xe6b56c, 0xef9c99, 0xfff0d3}};
+constexpr Pal palettes[] = {
+    {0x343036, 0x211e23, 0x4a444a, 0xf4c867, 0xe99ba0, 0xf5ebdb},
+    {0x343036, 0x211e23, 0x4a444a, 0xf4c867, 0xe99ba0, 0xfff0df},
+    {0xf4a34c, 0x563026, 0xd27a35, 0xe6b56c, 0xef9c99, 0xfff0d3},
+    {0xe88d43, 0x422d2c, 0x43383b, 0xa5c77a, 0xe18b87, 0xfff2dc},
+    {0xb68b66, 0x392823, 0x684637, 0xc0d472, 0xe99d94, 0xffe9c6},
+    {0xfffbf2, 0x574e60, 0xe4dce1, 0x7ac9e6, 0xf09eac, 0xfffbf2},
+    {0xf0d7b5, 0x372329, 0x634344, 0x89d7f2, 0xe6a1a0, 0xffefd9},
+    {0x8293ab, 0x2b3244, 0x657790, 0xffb956, 0xe7a2a5, 0xd9e3ee},
+};
+static_assert(sizeof(palettes) / sizeof(Pal) == CoatCount);
 struct Rig {
     static constexpr int W = 112, N = 224, SS = 2;
     float depth[N * N];
@@ -99,32 +113,118 @@ struct Rig {
         return {x, .5f * y - .866025404f * v.z, .866025404f * y + .5f * v.z};
     }
     V project(V v) const { return rot(v) + V{56, 88, 0}; }
-    unsigned paint(V q, unsigned c, int mode) const {
-        if (mode == 1) {
-            if (kind == 1 && q.x > .20f && q.z < .45f)
-                c = p.cream;
-            if (kind == 2 && absf(sinf((q.x + .12f) * 8)) < .23f && q.z > -.15f)
-                c = p.mark;
+    // Patterns are evaluated in the local coordinates of the model, so
+    // they stay attached to the fur as the body turns, crouches and stretches.
+    unsigned bodyCoat(V q, unsigned base) const {
+        switch (kind) {
+        case Tuxedo:
+            return q.x > .20f && q.z < .45f ? p.cream : base;
+        case Ginger:
+            return absf(sinf((q.x + .12f) * 8)) < .23f && q.z > -.15f ? p.mark : base;
+        case Calico: {
+            // Overlapping spherical caps make the saddle and rump patches
+            // wrap around the flanks instead of appearing rectangular.
+            if (dot(q, {-.83f, .32f, .53f}) > .55f || dot(q, {.5f, -.7f, .48f}) > .84f)
+                return p.mark;
+            if (dot(q, {.15f, .49f, .92f}) > .23f || dot(q, {.45f, -.76f, .19f}) > .57f)
+                return p.fur;
+            return p.cream;
         }
+        case Tabby: {
+            if (q.z < -.48f)
+                return p.cream;
+            float stripe = q.x + .12f - .18f * q.y * q.y;
+            if (q.z > -.10f && (absf(q.y) < .12f || absf(sinf(stripe * 10)) < .19f + .26f * q.z))
+                return p.mark;
+            break;
+        }
+        case Blue:
+            return q.z < -.38f ? p.mark : base;
+        default:
+            break;
+        }
+        return base;
+    }
+    unsigned faceCoat(V q, unsigned base) const {
+        const float side = absf(q.y);
+        switch (kind) {
+        case Tuxedo:
+            return q.x > .05f && q.z < -.10f + .16f * (1 - side) ? p.cream : base;
+        case Ginger:
+            if ((q.z > .42f && absf(sinf(q.y * 7)) < .28f) || (side > .78f && absf(sinf(q.z * 7)) < .25f))
+                return p.mark;
+            return q.x > .12f && q.z < -.19f ? p.cream : base;
+        case Calico:
+            // Split cap with a tapering white blaze and an asymmetric cheek.
+            if (q.z < -.14f + .22f * q.y || (q.x > 0 && side < .24f - .29f * q.z))
+                return p.cream;
+            return q.y < -.12f + .12f * q.x ? p.mark : p.fur;
+        case Tabby:
+            if (q.z > .32f && (side < .075f || absf(side - .14f - .37f * q.z) < .065f))
+                return p.mark;
+            if (side > .78f && absf(absf(q.z + .05f - .15f * q.x) - .19f) < .052f)
+                return p.mark;
+            if (q.x > .12f && q.z < -.16f - side * .24f)
+                return p.cream;
+            break;
+        case Siamese: {
+            float brow = side - .43f, chin = q.z + .33f;
+            if (q.x > 0 && (brow * brow + q.z * q.z < .25f || side * side + chin * chin < .28f))
+                return p.mark;
+            break;
+        }
+        case Blue:
+            if (q.x > 0 && q.z < -.33f - .22f * side)
+                return p.cream;
+            break;
+        default:
+            break;
+        }
+        return base;
+    }
+    unsigned tailColor(int segment) const {
+        switch (kind) {
+        case Tuxedo:
+            return segment == 3 ? p.cream : p.fur;
+        case Ginger:
+            return segment == 3 ? p.mark : p.fur;
+        case Calico:
+            return segment < 2 ? p.mark : segment == 2 ? p.fur : p.cream;
+        case Tabby:
+            return segment % 2 ? p.mark : p.fur;
+        case Siamese:
+            return p.mark;
+        case Blue:
+            return segment == 3 ? p.mark : p.fur;
+        default:
+            return p.fur;
+        }
+    }
+    unsigned earColor(int side) const {
+        if (kind == Siamese || kind == Tabby || (kind == Calico && side < 0))
+            return p.mark;
+        return p.fur;
+    }
+    unsigned pawColor() const {
+        if (kind == Siamese)
+            return p.mark;
+        if (kind == Black || kind == Blue)
+            return p.fur;
+        return p.cream;
+    }
+    unsigned paint(V q, unsigned c, int mode) const {
+        if (mode == 1)
+            return bodyCoat(q, c);
         if (mode == 2) {
-            if (kind == 1 && q.x > .05f && q.z < -.10f + .16f * (1 - absf(q.y)))
-                c = p.cream;
-            if (kind == 2) {
-                if (q.x > .12f && q.z < -.19f)
-                    c = p.cream;
-                if (q.z > .42f && absf(sinf(q.y * 7)) < .28f)
-                    c = p.mark;
-                if (absf(q.y) > .78f && absf(sinf(q.z * 7)) < .25f)
-                    c = p.mark;
-            }
+            c = faceCoat(q, c);
             for (int i = 0; i < 2; i++) {
                 float d = dot(eyeN[i], q), u = dot(eyeLat[i], q), v = dot(eyeUp[i], q),
                       op = maxf(.045f, eyeOpen);
                 float r = u * u / (.355f * .355f) + v * v / (.44f * .44f * op * op);
                 if (d > 0 && r < 1.23f)
-                    c = eyeOpen < .08f && kind == 0 ? 0xbfb2a4 : p.ink;
+                    c = eyeOpen < .08f && kind == Black ? 0xbfb2a4 : p.ink;
                 if (d > 0 && r < 1 && eyeOpen > .08f) {
-                    c = p.eye;
+                    c = kind == White && i == 1 ? 0xf5b455 : p.eye;
                     float pu = u - pupilU[i], pv = (v / op) - pupilV[i];
                     if (pu * pu / (.125f * .125f) + pv * pv / (.275f * .275f) < 1) {
                         c = 0x211c20;
@@ -428,8 +528,8 @@ struct Rig {
     void renderPose(unsigned* out, int k, const Pose& v, float h, float lookX, float lookY, bool track,
                     int outputSize = 112) {
         outW = outputSize == 224 ? 224 : 112;
-        kind = k;
-        p = palettes[k];
+        kind = (unsigned)k < CoatCount ? k : Black;
+        p = palettes[kind];
         eyeOpen = v.eyeOpen;
         mouth = v.mouth;
         tongue = v.tongue;
@@ -442,28 +542,30 @@ struct Rig {
             id[i] = 0;
         }
         for (int i = 0; i < 4; i++)
-            link(v.tail[i], v.tail[i + 1], 4.3f - i * .35f + hissFx * (i < 2 ? .85f : .45f),
-                 k == 1 && i == 3   ? p.cream
-                 : k == 2 && i == 3 ? p.mark
-                                    : p.fur,
+            link(v.tail[i], v.tail[i + 1], 4.3f - i * .35f + hissFx * (i < 2 ? .85f : .45f), tailColor(i),
                  4);
         for (int j = 0; j < 4; j++) {
-            link(v.hip[j], v.knee[j], j >= 2 ? 4.7f : 5.5f, p.fur, 2);
-            link(v.knee[j], v.paw[j], 3.9f, k ? p.cream : p.fur, 2);
-            ell(v.paw[j], {6.1f, 4.7f, 3.6f}, k ? p.cream : p.fur, 2);
+            const unsigned leg = kind == Calico ? (j < 2 ? p.mark : p.cream) : p.fur;
+            link(v.hip[j], v.knee[j], j >= 2 ? 4.7f : 5.5f, leg, 2);
+            link(v.knee[j], v.paw[j], 3.9f, pawColor(), 2);
+            ell(v.paw[j], {6.1f, 4.7f, 3.6f}, pawColor(), 2);
         }
         ell(v.body, v.bodyR, p.fur, 1, pitch({1, 0, 0}, v.bodyPitch), {0, 1, 0},
             pitch({0, 0, 1}, v.bodyPitch), 1);
-        ell(v.chest, v.chestR, p.fur, 1, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 1);
+        if (kind == Calico)
+            ell(v.chest, v.chestR, p.cream, 1);
+        else
+            ell(v.chest, v.chestR, p.fur, 1, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 1);
         auto headPoint = [&](V a) { return v.head + pitch(a, v.headPitch); };
         for (int s = -1; s <= 1; s += 2) {
             V a = headPoint({1, s * 6.f, 10}), b = headPoint({1, s * 19.f, 10}),
               tip = headPoint({-1 - 10 * v.earFold, s * (17.f + 5 * v.earFold), 27 - 13 * v.earFold}),
               rear = headPoint({-8, s * 13.f, 9});
-            tri(a, b, tip, p.fur);
-            tri(a, rear, tip, p.fur);
-            tri(b, rear, tip, p.fur);
-            tri(a, b, rear, p.fur);
+            const unsigned ear = earColor(s);
+            tri(a, b, tip, ear);
+            tri(a, rear, tip, ear);
+            tri(b, rear, tip, ear);
+            tri(a, b, rear, ear);
             V mid = (a + b + tip) * (1.f / 3), off = pitch({.12f, 0, 0}, v.headPitch);
             tri(mid + (a - mid) * .68f + off, mid + (b - mid) * .68f + off, mid + (tip - mid) * .68f + off,
                 p.pink);

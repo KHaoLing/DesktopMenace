@@ -523,7 +523,7 @@ static void draw(Cat& c) {
                                          : count <= 5 ? 22000
                                                       : 30000;
     int timeKey = gait ? 0 : (int)((now - c.started) / (calmSleep ? 250 : 16));
-    int key = 10000 + mode * 2048 + c.kind * 512 + phaseKey + int(track) * 256;
+    int key = 10000 + (mode * live::CoatCount + c.kind) * 512 + phaseKey + int(track) * 256;
     bool changed = raster != c.rasterSize || key != c.lastSprite || timeKey != c.frame ||
                    c.renderHeading != c.lastRenderHeading || gx != c.lastGX || gy != c.lastGY ||
                    transition != c.lastBlend;
@@ -571,7 +571,7 @@ static void presentScreens() {
 static bool makeCat(int j) {
     Cat& c = cats[j];
     memset(&c, 0, sizeof(c));
-    c.kind = (firstKind + j) % 3;
+    c.kind = live::coatFor(firstKind, j);
     c.face = 1;
     c.heading = 0;
     c.headingSmooth = 0;
@@ -1412,10 +1412,10 @@ static void action(int cmd) {
                     L"关于桌面小恶霸", 0x40);
         break;
     default:
-        if (cmd >= 20 && cmd <= 22) {
+        if (cmd >= 20 && cmd < 20 + live::CoatCount) {
             firstKind = cmd - 20;
             for (int j = 0; j < count; j++) {
-                cats[j].kind = (firstKind + j) % 3;
+                cats[j].kind = live::coatFor(firstKind, j);
                 cats[j].lastSprite = -1;
             }
         } else if (cmd >= 30 && cmd <= 33)
@@ -1445,9 +1445,11 @@ static void popup() {
     sep(m);
     menuItem(m, 2, L"增加一只猫", false, count >= MAXCAT);
     menuItem(m, 3, L"减少一只猫", false, count <= 1);
-    menuItem(skins, 20, L"小黑猫", firstKind == 0);
-    menuItem(skins, 21, L"奶牛猫", firstKind == 1);
-    menuItem(skins, 22, L"橘猫", firstKind == 2);
+    static constexpr const W* names[] = {L"小黑猫", L"奶牛猫", L"橘猫",   L"三花猫",
+                                         L"狸花猫", L"白猫",   L"暹罗猫", L"蓝猫"};
+    static_assert(sizeof(names) / sizeof(*names) == live::CoatCount);
+    for (int i = 0; i < live::CoatCount; ++i)
+        menuItem(skins, 20 + i, names[i], firstKind == i);
     AppendMenuW(m, 0x10, (WP)skins, L"猫咪花色");
     menuItem(sizeMenu, 60, L"小巧 (75%)", sizePreset == 0);
     menuItem(sizeMenu, 61, L"标准 (100%)", sizePreset == 1);
@@ -1576,7 +1578,7 @@ extern "C" void start() {
     CoInitializeEx(nullptr, 2);
     settings.open();
     int want = clamp(settings.read(L"count", 1), 1, MAXCAT);
-    firstKind = clamp(settings.read(L"kind", 0), 0, 2);
+    firstKind = clamp(settings.read(L"kind", 0), 0, live::CoatCount - 1);
     follow = settings.read(L"follow", 1) != 0;
     social = settings.read(L"social", 1) != 0;
     mischief = clamp(settings.read(L"mischief", 30), 0, 90);
