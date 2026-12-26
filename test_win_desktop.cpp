@@ -20,7 +20,7 @@ static Win shell = {L"Progman", {0, 0, 2560, 1440}},
            app = {L"Application", {100, 100, 1800, 1350}, true, false, false, true, 0, 2},
            task = {L"Shell_TrayWnd", {0, 1400, 2560, 1440}, true, false, true};
 static H foreground = &shell;
-static bool failMove = false, failBitmap = false;
+static bool failMove = false, failBitmap = false, failShow = false;
 static H failHide = nullptr;
 static Win* pinnedGap = nullptr;
 static Win* iconHost = nullptr;
@@ -141,7 +141,7 @@ B UpdateLayeredWindow(H h, H, const POINT* p, const SIZE* s, H, const POINT*, D,
     return 1;
 }
 B SetWindowPos(H h, H after, I x, I y, I, I, U flags) {
-    if (failMove)
+    if (failMove || (failShow && (flags & platform::SHOW)))
         return 0;
     assert(flags & platform::NOACTIVATE);
     auto a = w(h);
@@ -414,13 +414,59 @@ int main() {
     assert(fixed.shown && fixed.win == keep && desk.lastStage == 5);
     screens.clear();
     pinnedGap = nullptr;
-    // A large auxiliary WorkerW is not preferred over a verified icon host.
+    // A large auxiliary WorkerW is not preferred over either trusted root.
     Win aux = {L"WorkerW", {0, 0, 3840, 1080}};
     Win actual = {L"WorkerW", {0, 0, 3840, 1080}};
     iconHost = &actual;
     order = {&task, &aux, &shell, &secondary, &actual};
-    assert(scan() == &actual && desk.maskCount == 0);
+    assert(scan() == &shell && desk.maskCount == 1);
+    // The higher trusted root wins even when the lower root owns the icon view.
+    // Show Desktop can reorder Progman and the icon-host WorkerW. Model a
+    // native constraint which would place the cat above Progman even when
+    // instructed to insert after it (old policy then rejected Progman).
+    screens.configure(pair, 2);
+    tiles[0].r = {100, 100, 212, 212};
+    foreground = &shell;
+    order = {&task, &actual, &shell};
+    tick(3100, true, 1);
+    auto& sd = screens.screen[0].tile[0].surface;
+    assert(sd.shown && sd.reference == &actual && desk.directlyAbove(sd.win, &actual));
+    H retainedSD = sd.win;
+    order = {&task, w(sd.win), &shell, &actual};
+    pinnedGap = &shell;
+    tick(3116, true, 1);
+    assert(sd.shown && sd.win == retainedSD && sd.reference == &shell);
+    assert(desk.directlyAbove(sd.win, &shell) && !topmost(sd.win));
+    // Ordinary application windows are not treated as desktop roots. A
+    // below-anchor application is clipped, not silently ignored.
+    secondary.rect = {100, 100, 156, 212};
+    order = {&task, w(sd.win), &shell, &secondary, &actual};
+    foreground = &secondary;
+    tick(3132, false, 1);
+    assert(sd.shown && desk.anchor == &shell && desk.maskCount == 1);
+    assert(sd.pixels[0] == 0 && sd.pixels[70] == p[0]);
+    secondary.rect = {1920, 0, 3840, 1080};
+    foreground = &shell;
+    pinnedGap = nullptr;
+    order = {&task, &secondary, w(sd.win), &actual, &shell};
+    tick(3148, true, 1);
+    assert(sd.shown && sd.win == retainedSD && sd.reference == &actual && desk.maskCount == 0);
+    // Error reports identify the failed positioning operation and target.
+    order = {&task, w(sd.win), &secondary, &actual, &shell};
+    failMove = true;
+    tick(3164, true, 1);
+    assert(!sd.shown && desk.lastStage == 3 && desk.lastPositionOp == 2);
+    assert(std::wcscmp(desk.lastPositionAfter, L"Application") == 0);
+    failMove = false;
+    failShow = true;
+    tick(3180, true, 1);
+    assert(!sd.shown && desk.lastStage == 3 && desk.lastPositionOp == 4);
+    failShow = false;
+    tick(3196, true, 1);
+    assert(sd.shown && sd.win == retainedSD && desk.lastPositionOp == 4);
+    screens.clear();
     iconHost = nullptr;
+    order = {&task, &aux, &shell, &secondary, &actual};
     assert(scan() == &shell && desk.maskCount == 1);
     desk.reset();
     assert(!desk.choose(frame));

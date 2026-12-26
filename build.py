@@ -10,4 +10,4 @@ def run(a):subprocess.run(a,check=True)
 for dll,fn in libs.items():
  (p/(dll+'.def')).write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(fn.split())+'\n');run(['lld-link','/lib','/def:'+dll+'.def','/machine:x64','/out:'+dll+'.lib'])
 run(['clang++','--target=x86_64-pc-windows-msvc','-std=c++17','-O2','-ffreestanding','-fno-math-errno','-fno-exceptions','-fno-rtti','-fno-stack-protector','-c','main.cpp','-o','main.obj'])
-run(['lld-link','/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/manifest:embed','/manifestinput:app.manifest','/opt:ref','/opt:icf','/dynamicbase','/nxcompat','/out:../DesktopMenace-v1.7.exe','main.obj']+[d+'.lib' for d in libs])
+run(['lld-link','/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/manifest:embed','/manifestinput:app.manifest','/opt:ref','/opt:icf','/dynamicbase','/nxcompat','/out:../DesktopMenace-v1.7.1-test1.exe','main.obj']+[d+'.lib' for d in libs])

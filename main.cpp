@@ -1426,6 +1426,16 @@ static void action(int cmd) {
         };
         add(L"最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
         add(L"\nError: "); number(desktop.lastError);
+        if (desktop.lastPositionOp) {
+            add(L"\nPosition op: ");
+            switch (desktop.lastPositionOp) {
+            case 1: add(L"Remove topmost"); break;
+            case 2: add(L"Insert after ");
+                    add(desktop.lastPositionAfter[0] ? desktop.lastPositionAfter : L"HWND_TOP / unknown"); break;
+            case 3: add(L"Move only"); break;
+            case 4: add(L"Show only"); break;
+            }
+        }
         add(L"\nAnchor: "); add(desktop.lastAnchor[0] ? desktop.lastAnchor : L"(none)");
         add(L"\nBlocker: "); add(desktop.lastBlocker[0] ? desktop.lastBlocker : L"(none)");
         add(L"\nMasks: "); number((u64)desktop.lastMaskCount);
@@ -1437,7 +1447,7 @@ static void action(int cmd) {
         break;
     }
     case 50:
-        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7\n\n几只生活在你电脑里的猫。",
+        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7.1-test1\n\n几只生活在你电脑里的猫。",
                     L"关于桌面小恶霸", 0x40);
         break;
     default:
