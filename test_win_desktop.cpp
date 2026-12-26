@@ -414,12 +414,12 @@ int main() {
     assert(fixed.shown && fixed.win == keep && desk.lastStage == 5);
     screens.clear();
     pinnedGap = nullptr;
-    // A large auxiliary WorkerW is not preferred over either trusted root.
+    // The highest visible verified shell root is the anchor, even without an icon view.
     Win aux = {L"WorkerW", {0, 0, 3840, 1080}};
     Win actual = {L"WorkerW", {0, 0, 3840, 1080}};
     iconHost = &actual;
     order = {&task, &aux, &shell, &secondary, &actual};
-    assert(scan() == &shell && desk.maskCount == 1);
+    assert(scan() == &aux && desk.maskCount == 1);
     // The higher trusted root wins even when the lower root owns the icon view.
     // Show Desktop can reorder Progman and the icon-host WorkerW. Model a
     // native constraint which would place the cat above Progman even when
@@ -464,10 +464,33 @@ int main() {
     failShow = false;
     tick(3196, true, 1);
     assert(sd.shown && sd.win == retainedSD && desk.lastPositionOp == 4);
+    // A small but visible Progman still counts as a barrier, so it must be
+    // eligible as an anchor rather than being rejected by a sprite-size cutoff.
+    shell.rect = {0, 0, 32, 48};
+    order = {&task, w(sd.win), &shell, &actual};
+    tick(3212, true, 1);
+    assert(sd.shown && desk.anchor == &shell && desk.directlyAbove(sd.win, &shell));
+    // A zero-sized or cloaked root is nonvisual, not an anchor.
+    shell.rect = {0, 0, 0, 0};
+    tick(3228, true, 1);
+    assert(sd.shown && desk.anchor == &actual);
+    shell.rect = {0, 0, 3840, 1080};
+    // A foreign window named Progman remains an ordinary barrier. Record
+    // its actual process, flags and failed verification phase.
+    Win foreign = {L"Progman", {0, 0, 3840, 1080}, true, false, false, true, 0, 99};
+    order = {&task, w(sd.win), &foreign, &actual, &shell};
+    pinnedGap = &foreign;
+    tick(3244, true, 1);
+    assert(!sd.shown && desk.lastStage == 5 && desk.lastOrderPhase == 3);
+    assert(desk.lastBlockerInfo.pid == 99 && !(desk.lastBlockerInfo.flags & 16));
+    assert(desk.lastBlockerInfo.width == 3840 && desk.lastBlockerInfo.height == 1080);
+    pinnedGap = nullptr;
+    tick(3260, true, 1);
+    assert(sd.shown);
     screens.clear();
     iconHost = nullptr;
     order = {&task, &aux, &shell, &secondary, &actual};
-    assert(scan() == &shell && desk.maskCount == 1);
+    assert(scan() == &aux && desk.maskCount == 1);
     desk.reset();
     assert(!desk.choose(frame));
     puts("3,000 hidden HWNDs, foreground mask race, 1,024-mask limit, cycles and recovery passed.");

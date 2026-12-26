@@ -1411,20 +1411,20 @@ static void action(int cmd) {
         break;
     }
     case 51: {
-        W info[512] = {};
+        W info[1024] = {};
         int n = 0;
         auto add = [&](const W* s) {
-            while (*s && n < 511) info[n++] = *s++;
+            while (*s && n < 1023) info[n++] = *s++;
             info[n] = 0;
         };
         auto number = [&](u64 v) {
             W digits[21] = {};
             int i = 0;
             do { digits[i++] = (W)(L'0' + v % 10); v /= 10; } while (v);
-            while (i && n < 511) info[n++] = digits[--i];
+            while (i && n < 1023) info[n++] = digits[--i];
             info[n] = 0;
         };
-        add(L"最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
+        add(L"v1.7.1-test2\n最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
         add(L"\nError: "); number(desktop.lastError);
         if (desktop.lastPositionOp) {
             add(L"\nPosition op: ");
@@ -1436,8 +1436,29 @@ static void action(int cmd) {
             case 4: add(L"Show only"); break;
             }
         }
+        if (desktop.lastOrderPhase) {
+            add(L"\nOrder phase: ");
+            switch (desktop.lastOrderPhase) {
+            case 1: add(L"Hide before placement"); break;
+            case 2: add(L"Find insertion point"); break;
+            case 3: add(L"Verify before show"); break;
+            case 4: add(L"Verify after show"); break;
+            }
+        }
+        auto details = [&](const platform::WinDesktop::WindowDiagnostic& d) {
+            add(L" [PID "); number(d.pid);
+            add(L", flags "); number(d.flags);
+            add(L", size "); number(d.width > 0 ? (u64)d.width : 0);
+            add(L"x"); number(d.height > 0 ? (u64)d.height : 0);
+            add(L"]");
+        };
         add(L"\nAnchor: "); add(desktop.lastAnchor[0] ? desktop.lastAnchor : L"(none)");
+        details(desktop.lastAnchorInfo);
         add(L"\nBlocker: "); add(desktop.lastBlocker[0] ? desktop.lastBlocker : L"(none)");
+        details(desktop.lastBlockerInfo);
+        add(L"\nShell PID: "); number(desktop.lastShellPid);
+        add(L"\nForeground: "); add(desktop.lastForeground[0] ? desktop.lastForeground : L"(none)");
+        add(L"\nFlags: visible=1 top=2 min=4 cloak=8 shell=16 icons=32 rect=64");
         add(L"\nMasks: "); number((u64)desktop.lastMaskCount);
         if (desktop.lastFailureAt) {
             add(L"\nAgo (ms): "); number(GetTickCount64() - desktop.lastFailureAt);
@@ -1447,7 +1468,7 @@ static void action(int cmd) {
         break;
     }
     case 50:
-        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7.1-test1\n\n几只生活在你电脑里的猫。",
+        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.7.1-test2\n\n几只生活在你电脑里的猫。",
                     L"关于桌面小恶霸", 0x40);
         break;
     default:

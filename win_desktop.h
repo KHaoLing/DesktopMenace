@@ -39,7 +39,7 @@ struct Surface {
     H reference;
     u64 nextCreate, nextRecover;
     u32 error;
-    int stage, shown, positionOp;
+    int stage, shown, positionOp, orderPhase;
     unsigned cloaked;
     int presentedX, presentedY;
     bool uploaded;
@@ -65,14 +65,46 @@ struct WinDesktop {
     u64 lastFailureAt = 0;
     W lastAnchor[64] = {}, lastBlocker[64] = {};
     H zBlocker = nullptr;
+    int lastOrderPhase = 0;
+    struct WindowDiagnostic { D pid; unsigned flags; int width, height; };
+    WindowDiagnostic lastAnchorInfo{}, lastBlockerInfo{};
+    D lastShellPid = 0;
+    W lastForeground[64] = {};
     H positionAfter = nullptr;
     W lastPositionAfter[64] = {};
+    // Flags: visible=1, topmost=2, minimized=4, cloaked=8,
+    // shell-owned desktop=16, icon host=32, rectangle valid=64.
+    WindowDiagnostic describe(H h) const {
+        WindowDiagnostic d{};
+        if (!h || !IsWindow(h)) return d;
+        GetWindowThreadProcessId(h, &d.pid);
+        if (IsWindowVisible(h)) d.flags |= 1;
+        if (topmost(h)) d.flags |= 2;
+        if (IsIconic(h)) d.flags |= 4;
+        if (cloak(h)) d.flags |= 8;
+        if (desktop(h)) d.flags |= 16;
+        if (FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr)) d.flags |= 32;
+        RECT r{};
+        if (GetWindowRect(h, &r)) {
+            d.flags |= 64;
+            d.width = (int)(r.right - r.left);
+            d.height = (int)(r.bottom - r.top);
+        }
+        return d;
+    }
     void recordFailure(const Surface& s, u64 now) {
         if (!s.stage) return;
         lastStage = s.stage;
         lastError = s.error;
         lastMaskCount = maskCount;
-        lastPositionOp = s.stage == 3 ? s.positionOp : 0;
+        lastPositionOp = s.stage == 3 || s.stage == 5 ? s.positionOp : 0;
+        lastOrderPhase = s.stage == 5 ? s.orderPhase : 0;
+        lastShellPid = shellPid;
+        lastAnchorInfo = describe(anchor);
+        lastBlockerInfo = s.stage == 5 ? describe(zBlocker) : WindowDiagnostic{};
+        lastForeground[0] = 0;
+        H fg = GetForegroundWindow();
+        if (fg) GetClassNameW(fg, lastForeground, 64);
         lastPositionAfter[0] = 0;
         if (lastPositionOp == 2 && positionAfter)
             GetClassNameW(positionAfter, lastPositionAfter, 64);
@@ -128,12 +160,10 @@ struct WinDesktop {
         maskComplete = false;
         if (!shell)
             return;
-        // Progman and the icon-host WorkerW are both trusted desktop roots.
-        // Select the first (highest in actual Z order) among these roots, not
-        // whichever has the icon view. Show Desktop can swap their ordering.
-        // A shell-owned auxiliary WorkerW is only a fallback. When a trusted
-        // root replaces that fallback, discard masks from above the new root.
-        int rank = 0;
+        // The verifier treats every visible desktop root as a barrier.
+        // Use the highest verified shell root with a nonempty rectangle;
+        // ranking icon hosts or rejecting small roots contradicts that rule.
+        // Other visible windows below this root are masked as before.
         bool masksValid = true;
         H h = GetTopWindow(nullptr);
         int visited = 0;
@@ -141,17 +171,8 @@ struct WinDesktop {
             const bool visible = IsWindowVisible(h) != 0;
             if (visible && reliable(h)) {
                 RECT r = {};
-                if (GetWindowRect(h, &r) && r.right - r.left >= 112 && r.bottom - r.top >= 112) {
-                    const bool trusted = h == shell || sameClass(h, L"Progman") ||
-                                         FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr);
-                    int candidate = trusted ? 2 : 1;
-                    if (candidate > rank) {
-                        anchor = h;
-                        rank = candidate;
-                        maskCount = 0;
-                        masksValid = true;
-                    }
-                }
+                if (!anchor && GetWindowRect(h, &r) && r.right > r.left && r.bottom > r.top)
+                    anchor = h;
             } else if (visible && anchor && masksValid && !IsIconic(h) && !desktop(h) &&
                        !catWindow(h) && !cloak(h)) {
                 RECT r = {};
@@ -351,6 +372,7 @@ struct WinDesktop {
         zBlocker = nullptr;
         positionAfter = nullptr;
         s.positionOp = 0;
+        s.orderPhase = 0;
         s.reference = ref;
         if (!deskLayer::canPresent(false, ref != nullptr, s.win && IsWindow(s.win))) {
             hide(s);
@@ -417,6 +439,7 @@ struct WinDesktop {
                 hide(s);
                 if (IsWindowVisible(s.win)) {
                     closeWindow(s);
+                    s.orderPhase = 1; // hiding before placement failed
                     s.stage = 5;
                     return false;
                 }
@@ -428,6 +451,7 @@ struct WinDesktop {
                 if (!prev.ok) {
                     zBlocker = prev.window;
                     hide(s);
+                    s.orderPhase = 2; // no valid insertion point
                     s.stage = 5;
                     s.error = 0;
                     return false;
@@ -450,6 +474,7 @@ struct WinDesktop {
         // a different band. Never keep an unexpected global overlay on screen.
         if (!reliable(ref) || !directlyAbove(s.win, ref, &zBlocker)) {
             hide(s);
+            s.orderPhase = 3; // before show
             s.stage = 5;
             s.error = 0;
             nextScan = 0;
@@ -473,6 +498,7 @@ struct WinDesktop {
         }
         if (!IsWindowVisible(s.win) || !reliable(ref) || !directlyAbove(s.win, ref, &zBlocker)) {
             hide(s);
+            s.orderPhase = 4; // after show
             s.stage = 5;
             s.error = 0;
             nextScan = 0;
