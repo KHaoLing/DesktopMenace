@@ -2,10 +2,10 @@ import pathlib,subprocess,re
 p=pathlib.Path('.')
 # Minimal freestanding Windows x64 build (no runtime DLL beyond system libraries).
 libs={
-'kernel32':'QueryPerformanceCounter QueryPerformanceFrequency GetModuleHandleW GetModuleFileNameW GetTickCount GetTickCount64 ExitProcess CreateMutexW GetLastError CloseHandle GetPrivateProfileIntW WritePrivateProfileStringW LoadLibraryW GetProcAddress FreeLibrary',
+'kernel32':'QueryPerformanceCounter QueryPerformanceFrequency GetModuleHandleW GetModuleFileNameW GetTickCount GetTickCount64 ExitProcess CreateMutexW GetLastError CloseHandle CreateFileW CreateDirectoryW GetPrivateProfileIntW WritePrivateProfileStringW LoadLibraryW GetProcAddress FreeLibrary',
 'user32':'RegisterClassW CreateWindowExW DefWindowProcW DestroyWindow ShowWindow GetMessageW TranslateMessage DispatchMessageW PostQuitMessage SetTimer KillTimer GetCursorPos SetCursorPos GetAsyncKeyState GetForegroundWindow GetShellWindow FindWindowW FindWindowExW GetClassNameW GetAncestor WindowFromPoint GetWindowRect GetClientRect ClientToScreen ScreenToClient EnumDisplayMonitors MonitorFromPoint MonitorFromWindow GetMonitorInfoW SystemParametersInfoW GetDC ReleaseDC UpdateLayeredWindow SetWindowPos SetForegroundWindow CreatePopupMenu AppendMenuW DestroyMenu TrackPopupMenu PostMessageW LoadIconW CreateIcon DestroyIcon LoadCursorW RegisterHotKey UnregisterHotKey MessageBoxW RegisterWindowMessageW SetProcessDPIAware IsWindow IsWindowVisible GetWindowLongPtrW GetTopWindow GetWindow IsIconic GetWindowThreadProcessId',
 'advapi32':'RegOpenKeyExW RegCreateKeyExW RegQueryValueExW RegSetValueExW RegDeleteValueW RegCloseKey', 'dwmapi':'DwmGetWindowAttribute', 'gdi32':'CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC',
-'shell32':'Shell_NotifyIconW', 'ole32':'CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree'}
+'shell32':'Shell_NotifyIconW SHGetFolderPathW', 'ole32':'CoInitializeEx CoUninitialize CoCreateInstance CoTaskMemFree'}
 def run(a):subprocess.run(a,check=True)
 for dll,fn in libs.items():
  (p/(dll+'.def')).write_text('LIBRARY '+dll+'.dll\nEXPORTS\n'+'\n'.join(fn.split())+'\n');run(['lld-link','/lib','/def:'+dll+'.def','/machine:x64','/out:'+dll+'.lib'])

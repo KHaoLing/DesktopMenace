@@ -1,5 +1,6 @@
 #include "winmini.h"
 #include "win_clock.h"
+#include "win_settings.h"
 #include "win_startup.h"
 #include "navigation.h"
 #include "live_rig.h"
@@ -73,7 +74,7 @@ int count = 1, follow = 1, moveIcons = 0, ambush = 0, cursorNudge = 0, social = 
 H mainWin, inst, mutex, screenDC, trayIcon;
 u32 taskbarMsg;
 u32 rng = 0x91af33;
-W ini[1024];
+static platform::Settings settings;
 u64 now, lastTick, lastMove, lastIconScan, lastIconAct;
 POINT cursor, prevCursor;
 int cursorSpeed = 0;
@@ -378,42 +379,18 @@ static int restore() {
     lastIconScan = 0;
     return done;
 }
-static void cfgpath() {
-    GetModuleFileNameW(nullptr, ini, 1000);
-    int n = 0, last = 0;
-    while (ini[n] && n < 1000) {
-        if (ini[n] == L'\\')
-            last = n + 1;
-        n++;
-    }
-    cp(ini + last, L"DesktopMenace.ini", 1000 - last);
-}
-static int read(const W* k, int v) {
-    return (int)GetPrivateProfileIntW(L"cat", k, v, ini);
-}
-static void saveval(const W* k, int v) {
-    W s[16];
-    int a = 0;
-    do {
-        s[a++] = L'0' + v % 10;
-        v /= 10;
-    } while (v && a < 12);
-    for (int j = 0; j < a / 2; j++) {
-        W t = s[j];
-        s[j] = s[a - 1 - j];
-        s[a - 1 - j] = t;
-    }
-    s[a] = 0;
-    WritePrivateProfileStringW(L"cat", k, s, ini);
-}
+static void balloon(const W* msg);
 static void save() {
-    saveval(L"count", count);
-    saveval(L"kind", firstKind);
-    saveval(L"follow", follow);
-    saveval(L"social", social);
-    saveval(L"mischief", mischief);
-    saveval(L"speed", speedMode);
-    saveval(L"size", sizePreset); /* disruptive switches intentionally reset on restart */
+    // Disruptive switches intentionally reset on restart.
+    const platform::Settings::Entry values[] = {{L"count", (U)count},       {L"kind", (U)firstKind},
+                                                {L"follow", (U)follow},     {L"social", (U)social},
+                                                {L"mischief", (U)mischief}, {L"speed", (U)speedMode},
+                                                {L"size", (U)sizePreset}};
+    static bool warned = false;
+    if (!settings.save(values) && !warned && !closing) {
+        warned = true;
+        balloon(L"无法保存偏好设置。请检查程序目录和当前用户的本地应用数据目录是否可写。");
+    }
 }
 static void state(Cat& c, int s, int ms, int goal = 0) {
     if (c.state != s) {
@@ -1795,14 +1772,14 @@ extern "C" void start() {
         ExitProcess(0);
     }
     CoInitializeEx(nullptr, 2);
-    cfgpath();
-    int want = clamp(read(L"count", 1), 1, MAXCAT);
-    firstKind = clamp(read(L"kind", 0), 0, 2);
-    follow = read(L"follow", 1) != 0;
-    social = read(L"social", 1) != 0;
-    mischief = clamp(read(L"mischief", 30), 0, 90);
-    speedMode = clamp(read(L"speed", 1), 0, 2);
-    sizePreset = clamp(read(L"size", 1), 0, 3);
+    settings.open();
+    int want = clamp(settings.read(L"count", 1), 1, MAXCAT);
+    firstKind = clamp(settings.read(L"kind", 0), 0, 2);
+    follow = settings.read(L"follow", 1) != 0;
+    social = settings.read(L"social", 1) != 0;
+    mischief = clamp(settings.read(L"mischief", 30), 0, 90);
+    speedMode = clamp(settings.read(L"speed", 1), 0, 2);
+    sizePreset = clamp(settings.read(L"size", 1), 0, 3);
     H shcore = LoadLibraryW(L"shcore.dll");
     if (shcore)
         monitorDpiFn = (MonitorDpiFn)GetProcAddress(shcore, "GetDpiForMonitor");
