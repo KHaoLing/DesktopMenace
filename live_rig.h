@@ -105,6 +105,8 @@ struct Rig {
     unsigned char id[N * N], outlineH[N * N];
     float co, si;
     int kind, outW;
+    // A is retained solely for visual review; production uses depth-tested B.
+    bool layeredHiss = false;
     Pal p;
     V eyeN[2], eyeLat[2], eyeUp[2];
     float pupilU[2], pupilV[2], eyeOpen, mouth, tongue, hissFx;
@@ -409,116 +411,126 @@ struct Rig {
         d = ((sa + da * inv / 255) << 24) | ((sr + dr * inv / 255) << 16) | ((sg + dg * inv / 255) << 8) |
             (sb + db * inv / 255);
     }
-    void disc(unsigned* out, float cx, float cy, float r, unsigned col) {
-        float z = outW / 112.f;
-        cx *= z;
-        cy *= z;
-        r *= z;
-        int x0 = (int)floorf(cx - r), x1 = (int)ceilf(cx + r), y0 = (int)floorf(cy - r),
-            y1 = (int)ceilf(cy + r);
-        float rr = r * r;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) {
-                float dx = x + .5f - cx, dy = y + .5f - cy;
-                if (dx * dx + dy * dy <= rr)
-                    over(out, x, y, col);
+    // All effect shapes are defined at model-space anchors and rasterized on
+    // the same 2x sample grid as the cat. A masks entire rear marks by silhouette;
+    // B tests the interpolated depth at each sample, including the outline.
+    bool fxVisible(int x, int y, float z, bool rear) const {
+        int i = y * N + x;
+        if (id[i])
+            return layeredHiss ? !rear : z > depth[i] + .35f;
+        // Match the outline footprint (radius two in each raster direction).
+        if (!(outlineH[i] || (y > 0 && outlineH[i-N]) ||
+              (y > 1 && outlineH[i-2*N]) || (y+1 < N && outlineH[i+N]) ||
+              (y+2 < N && outlineH[i+2*N])))
+            return true;
+        if (layeredHiss)
+            return !rear;
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx) {
+                int xx = x + dx, yy = y + dy;
+                if ((unsigned)xx < N && (unsigned)yy < N) {
+                    int j = yy*N+xx;
+                    if (id[j] && z <= depth[j] + .35f)
+                        return false;
+                }
             }
+        return true;
     }
-    void line(unsigned* out, float x0, float y0, float x1, float y1, float r, unsigned col) {
-        float dx = x1 - x0, dy = y1 - y0;
-        int steps = (int)(maxf(absf(dx), absf(dy)) * 1.35f * outW / 112.f) + 1;
-        for (int i = 0; i <= steps; i++) {
-            float t = steps ? i / (float)steps : 0;
-            disc(out, x0 + dx * t, y0 + dy * t, r, col);
-        }
-    }
-    void tri2(unsigned* out, float ax, float ay, float bx, float by, float cx, float cy, unsigned col) {
-        float z = outW / 112.f;
-        ax *= z;
-        ay *= z;
-        bx *= z;
-        by *= z;
-        cx *= z;
-        cy *= z;
-        float minx = minf(ax, minf(bx, cx)), maxx = maxf(ax, maxf(bx, cx)), miny = minf(ay, minf(by, cy)),
-              maxy = maxf(ay, maxf(by, cy));
-        int x0 = (int)floorf(minx), x1 = (int)ceilf(maxx), y0 = (int)floorf(miny), y1 = (int)ceilf(maxy);
-        float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        if (absf(area) < 1e-5f)
+    void fxTri(unsigned* out, V a, V b, V c, unsigned col, bool rear) {
+        a.x *= SS; a.y *= SS;
+        b.x *= SS; b.y *= SS;
+        c.x *= SS; c.y *= SS;
+        float area = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
+        if (absf(area) < 1e-5f || !(col >> 24))
             return;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) {
-                float px = x + .5f, py = y + .5f;
-                float w0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax),
-                      w1 = (cx - bx) * (py - by) - (cy - by) * (px - bx),
-                      w2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
-                if ((w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0))
-                    over(out, x, y, col);
+        int x0 = (int)maxf(0, floorf(minf(a.x,minf(b.x,c.x))));
+        int x1 = (int)minf(N-1, ceilf(maxf(a.x,maxf(b.x,c.x))));
+        int y0 = (int)maxf(0, floorf(minf(a.y,minf(b.y,c.y))));
+        int y1 = (int)minf(N-1, ceilf(maxf(a.y,maxf(b.y,c.y))));
+        for (int y=y0; y<=y1; ++y)
+            for (int x=x0; x<=x1; ++x) {
+                float px=x+.5f-a.x, py=y+.5f-a.y;
+                float u=(px*(c.y-a.y)-py*(c.x-a.x))/area;
+                float v=((b.x-a.x)*py-(b.y-a.y)*px)/area;
+                if (u < 0 || v < 0 || u+v > 1)
+                    continue;
+                float z=a.z+u*(b.z-a.z)+v*(c.z-a.z);
+                if (fxVisible(x,y,z,rear))
+                    over(out,x,y,col);
             }
     }
-    void wedge(unsigned* out, float bx, float by, float tx, float ty, float w, unsigned col) {
-        float dx = tx - bx, dy = ty - by, n = maxf(.001f, sqrtf(dx * dx + dy * dy));
-        float px = -dy / n * (w * .5f), py = dx / n * (w * .5f);
-        tri2(out, bx + px, by + py, bx - px, by - py, tx, ty, col);
+    // A narrow tapered graphic mark, with depth at both ends.
+    void fxStroke(unsigned* out, V a, V b, float width, unsigned col, bool rear) {
+        float dx=b.x-a.x, dy=b.y-a.y, n=sqrtf(dx*dx+dy*dy);
+        if (n < .2f)
+            return;
+        V d={-dy/n*width*.5f, dx/n*width*.5f, 0};
+        fxTri(out,a+d,a-d,b,col,rear);
     }
     void hissOverlay(unsigned* out, const Pose& v) {
-        float s = clampf(v.hissFx, 0, 1);
+        float s=clampf(v.hissFx,0,1);
         if (s < .05f)
             return;
-        auto hp = [&](V a) { return v.head + pitch(a, v.headPitch); };
-        V headC = project(v.head), nose = project(hp({16.7f, 0, -4.7f})),
-          mouthP = project(hp({14.5f, 0, -7.6f}));
-        float dx = nose.x - headC.x, dy = nose.y - headC.y, n = maxf(.001f, sqrtf(dx * dx + dy * dy));
-        dx /= n;
-        dy /= n;
-        float px = -dy, py = dx;
-        unsigned coral = premul(0xee7e6f, (int)(195 + 40 * s)),
-                 pink = premul(0xd78b93, (int)(180 + 45 * s)), dark = premul(0x44323d, (int)(165 + 50 * s));
-        // mouth burst / hiss stream
-        for (int i = 0; i < 3; i++) {
-            float off = (i - 1) * 4.6f;
-            float x0 = mouthP.x + px * off * .28f, y0 = mouthP.y + py * off * .28f;
-            float x1 = x0 + dx * (8.5f + i * 2.5f) + px * off, y1 = y0 + dy * (6.0f + i * 2.0f) + py * off;
-            float x2 = x0 + dx * (17.0f + i * 2.0f) - px * off * .55f,
-                  y2 = y0 + dy * (10.0f + i * 1.8f) - py * off * .55f;
-            line(out, x0, y0, x1, y1, 1.0f + .15f * s, pink);
-            line(out, x1, y1, x2, y2, .9f + .12f * s, pink);
+        auto hp=[&](V a){return v.head+pitch(a,v.headPitch);};
+        float side=absf(co);
+        // Keep the intensity envelope unchanged. Only the spatial readability
+        // of individual marks changes continuously with the viewing angle.
+        float sideWeight=ease((side-.22f)/.52f);
+        // Short fur-coloured spines, rooted in the upper ellipsoid, not a
+        // screen-space row of strokes over the cat's head.
+        for (int i=0;i<4;++i) {
+            float x=-17.f+i*6.f;
+            float z=v.bodyR.z*sqrtf(maxf(0,1-x*x/(v.bodyR.x*v.bodyR.x)));
+            V root=v.body+pitch({x,0,z-.8f},v.bodyPitch);
+            V tip=v.body+pitch({x-2.4f,0,z+3.0f+4.3f*s},v.bodyPitch);
+            float keep=i==1?1.f:sideWeight;
+            unsigned ink=premul(p.ink,(int)(235*s*keep));
+            fxStroke(out,project(root),project(tip),2.8f,ink,true);
         }
-        // alert wedges near head
-        V crown = project(hp({5, 0, 15.8f}));
-        for (int i = 0; i < 3; i++) {
-            float off = (i - 1) * 6.5f;
-            float bx = crown.x + px * off + dx * (2.5f + i), by = crown.y + py * off - 7.5f - i * 1.6f;
-            float tx = bx + px * off * .05f + dx * (4.0f + i * 1.0f), ty = by - 9.5f - i * 2.0f;
-            wedge(out, bx, by, tx, ty, 4.5f - i * .5f, coral);
+        // Two compact tail ticks. Fade toward end-on views instead of
+        // stacking three black strokes at the same screen location.
+        if (sideWeight > .01f) {
+            for (int i=0;i<2;++i) {
+                V a=v.tail[3]+(v.tail[4]-v.tail[3])*(.6f+i*.38f);
+                V b=a+V{-5.5f-i*1.8f,0,3.6f+i*2.2f};
+                V c=b+V{-2.6f,0,4.5f};
+                unsigned col=premul(0x59413d,(int)(205*s*sideWeight));
+                fxStroke(out,project(b),project(c),1.5f,col,true);
+            }
         }
-        // hackles over the back
-        V back0 = project(v.body + pitch({-8, 0, v.bodyR.z * .92f}, v.bodyPitch)),
-          back1 = project(v.chest + V{1, 0, v.chestR.z * .78f});
-        for (int i = 0; i < 6; i++) {
-            float t = i / 5.f, bx = back0.x + (back1.x - back0.x) * t,
-                  by = back0.y + (back1.y - back0.y) * t;
-            float rx = (i - 2.5f) * .18f - .15f * dx, ry = -1.0f - .04f * i,
-                  ln = maxf(.001f, sqrtf(rx * rx + ry * ry));
-            rx /= ln;
-            ry /= ln;
-            line(out, bx, by, bx + rx * (4.0f + 7.5f * s * (.65f + .35f * t)),
-                 by + ry * (4.0f + 7.5f * s * (.65f + .35f * t)), 1.0f, dark);
+        // Two / three small graphic warning wedges. Screen-facing shape,
+        // world-space head anchor; the outer strokes do not overlap.
+        V crown=project(hp({1,0,19}));
+        for(int i=-1;i<=1;++i) {
+            float keep=i==0?sideWeight:1.f;
+            V a=crown+V{(float)i*6.4f+co*3.f,-8.f-(i==0?2.f:0),0};
+            V b=a+V{i*3.3f+co*1.5f,-6.5f,0};
+            fxStroke(out,b,a,2.5f,premul(0xee7e6f,(int)(235*s*keep)),false);
         }
-        // tail bristle / agitation marks
-        V tailTop = project(v.tail[3]), tailTip = project(v.tail[4]);
-        for (int i = 0; i < 3; i++) {
-            float t = i / 2.f, bx = tailTop.x + (tailTip.x - tailTop.x) * t,
-                  by = tailTop.y + (tailTip.y - tailTop.y) * t;
-            line(out, bx + 5 + 2 * i, by - 8 - 2 * i, bx + 8 + 3 * i, by - 13 - 3 * i, .95f, dark);
+        // No pink connected zigzags or tongue-like shapes. Three separated
+        // short tapered air rays with a gap at the muzzle. Rear views fade
+        // naturally; the front view retains only the two outer rays.
+        float visible=ease((si+.67f)/.35f);
+        if(visible>.01f && v.mouth>.1f) {
+            for(int i=-1;i<=1;++i) {
+                float keep=i==0?sideWeight:1.f;
+                V a=hp({19.7f,i*3.1f,-7.6f});
+                V b=hp({29.0f,i*8.5f,-9.8f-absf((float)i)*1.3f});
+                // Draw the broad end outwards, leaving the narrow tip by the
+                // mouth; neutral warm ink, not pink flesh.
+                unsigned col=premul(0x806c60,(int)(220*s*visible*keep));
+                fxStroke(out,project(b),project(a),2.25f,col,false);
+            }
         }
-        // ear / body tremble marks
-        V ear = project(hp({-3, 10, 13}));
-        line(out, ear.x - 8, ear.y - 3, ear.x - 4, ear.y - 7, .9f, dark);
-        line(out, ear.x - 5, ear.y + 1, ear.x - 1, ear.y - 2, .8f, dark);
-        V paw = project(v.paw[2]);
-        line(out, paw.x + 1, paw.y + 3, paw.x + 5, paw.y + 6, .85f, dark);
-        line(out, paw.x - 3, paw.y + 4, paw.x - 1, paw.y + 7, .75f, dark);
+    }
+    void resolveHissPlane(const Pose& pose) {
+        for (int y=0;y<N;++y)
+            for (int x=0;x<N;++x)
+                color[y*N+x]=sample(x,y);
+        int previous=outW;
+        outW=N;
+        hissOverlay(color,pose);
+        outW=previous;
     }
 
     void render(unsigned* out, int k, int anim, float phase, float h, float lookX, float lookY,
@@ -590,18 +602,20 @@ struct Rig {
             resolveLarge(out, v);
             return;
         }
+        bool hasHissEffects = hissFx > .05f;
+        if (hasHissEffects)
+            resolveHissPlane(v);
+        auto read = [&](int x, int y) { return hasHissEffects ? color[y*N+x] : sample(x,y); };
         for (int y = 0; y < W; y++)
             for (int x = 0; x < W; x++) {
-                unsigned a = sample(x * 2, y * 2), b = sample(x * 2 + 1, y * 2),
-                         c = sample(x * 2, y * 2 + 1), d = sample(x * 2 + 1, y * 2 + 1);
+                unsigned a = read(x * 2, y * 2), b = read(x * 2 + 1, y * 2),
+                         c = read(x * 2, y * 2 + 1), d = read(x * 2 + 1, y * 2 + 1);
                 unsigned rb = ((a & 0xff00ff) + (b & 0xff00ff) + (c & 0xff00ff) + (d & 0xff00ff)) >> 2,
                          ga = (((a >> 8) & 0xff00ff) + ((b >> 8) & 0xff00ff) + ((c >> 8) & 0xff00ff) +
                                ((d >> 8) & 0xff00ff)) >>
                               2;
                 out[y * W + x] = (rb & 0xff00ff) | ((ga & 0xff00ff) << 8);
             }
-        if (hissFx > .05f)
-            hissOverlay(out, v);
     }
 };
 } // namespace live
