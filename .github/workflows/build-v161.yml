@@ -1,0 +1,30 @@
+name: Build DesktopMenace v1.6.1
+on:
+  push:
+    branches: [build/v1.6.1-90b0d67]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 90b0d6763232f1a43636036e796ed0e3839e16c0
+          persist-credentials: false
+      - name: Install compiler
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Regression tests
+        run: python3 test.py --cxx clang++ g++
+      - name: Compile Windows x64 executable
+        run: |
+          python3 build.py
+          file ../DesktopMenace-v1.6.1.exe
+          sha256sum ../DesktopMenace-v1.6.1.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DesktopMenace-v1.6.1
+          path: ../DesktopMenace-v1.6.1.exe
+          if-no-files-found: error
+          retention-days: 14
