@@ -25,10 +25,20 @@ struct ScreenPresenter {
         }
         n = 0;
     }
-    void hide() {
-        for (int i = 0; i < n; i++)
-            for (auto& t : screen[i].tile)
-                WinDesktop::hide(t.surface);
+    // Retain only hidden HWNDs across pause/fullscreen. Rebuild the DIB
+    // and validate the desktop reference and Z-order again before showing.
+    void suspend() {
+        for (int i = 0; i < n; ++i)
+            for (auto& t : screen[i].tile) {
+                auto& s = t.surface;
+                if (!s.dc && !s.shown)
+                    continue;
+                WinDesktop::hide(s);
+                if (s.win && IsWindowVisible(s.win))
+                    WinDesktop::closeWindow(s);
+                WinDesktop::releaseCanvas(s);
+                t.cached = false;
+            }
     }
     void configure(const compositor::Rect* r, int count) {
         if (count > MAX)

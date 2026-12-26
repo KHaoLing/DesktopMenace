@@ -1247,10 +1247,9 @@ static void tick() {
         }
     }
     // Leave the lightweight sleep/wake simulation and restore polling alive,
-    // but release hidden surfaces and skip both rasterization and Z-order scans.
+    // but release drawing buffers and skip both rasterization and Z-order scans.
     if (rendering == runtime::Hidden) {
-        if (presenter.n)
-            presenter.clear();
+        presenter.suspend();
         setLoop(runtime::RestMs);
         return;
     }
@@ -1326,7 +1325,7 @@ static void pause() {
     paused = !paused;
     if (paused) {
         setLoop(desktopIcons.busy() ? platform::DesktopIcons::CheckMs : 0);
-        presenter.clear();
+        presenter.suspend();
     } else {
         lastSimUs = microclock();
         nextScreenCheck = 0;

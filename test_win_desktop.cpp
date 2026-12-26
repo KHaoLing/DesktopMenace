@@ -21,6 +21,7 @@ static Win shell = {L"Progman", {0, 0, 2560, 1440}},
            task = {L"Shell_TrayWnd", {0, 1400, 2560, 1440}, true, false, true};
 static H foreground = &shell;
 static bool failMove = false, failBitmap = false;
+static H failHide = nullptr;
 static int creates = 0, uploads = 0, placements = 0;
 static unsigned liveDibs = 0;
 static Win* cycleEnd = nullptr;
@@ -120,6 +121,8 @@ B DestroyWindow(H h) {
     return 1;
 }
 B ShowWindow(H h, I cmd) {
+    if (cmd == 0 && h == failHide)
+        return 0;
     w(h)->shown = cmd != 0;
     if (cmd == 4)
         w(h)->minimized = false;
@@ -293,7 +296,44 @@ int main() {
     failBitmap = false;
     tick(2500, true);
     assert(neg.shown);
+    // Pause and full coverage share the same suspension path. Keep no DIB,
+    // never present a stale bitmap, and avoid recreating every HWND on resume.
+    int priorCreates = creates, priorUploads = uploads;
+    H retained = neg.win;
+    for (int i = 0; i < 20; ++i) {
+        screens.suspend();
+        screens.suspend();
+        assert(!liveDibs);
+        for (const auto& t : screens.screen[0].tile) {
+            auto& s = t.surface;
+            assert(!t.cached && !s.uploaded && !s.pixels && !s.dc && !s.bmp);
+            assert(!s.shown && IsWindow(s.win) && !IsWindowVisible(s.win));
+        }
+        tick(2501 + i, true);
+        assert(liveDibs == 8 && creates == priorCreates && uploads == priorUploads + 8 * (i + 1));
+        assert(neg.win == retained && neg.shown && neg.uploaded && desk.directlyAbove(neg.win, &shell));
+    }
+    // If hiding ever fails, close the affected HWND instead of leaving a ghost.
+    failHide = neg.win;
+    screens.suspend();
+    assert(!IsWindow(failHide) && !neg.win && !liveDibs);
+    failHide = nullptr;
+    // A stale reference or a failed upload must not reveal the old frame.
+    shell.shown = false;
+    tick(2530, true);
+    assert(!neg.shown && !liveDibs);
+    shell.shown = true;
+    failBitmap = true;
+    tick(2540, true);
+    assert(!neg.shown && !neg.uploaded);
+    for (const auto& t : screens.screen[0].tile)
+        assert(!IsWindowVisible(t.surface.win));
+    failBitmap = false;
+    tick(2550, true);
+    assert(creates == priorCreates + 1 && liveDibs == 8 && neg.shown);
     screens.clear();
+    for (Win* h : allocated)
+        assert(!IsWindow(h));
     assert(liveDibs == 0);
     // Hidden top-level windows above AND below the desktop can far exceed the
     // mask capacity. Include shell-owned hidden placeholders in the mix.
@@ -344,6 +384,6 @@ int main() {
         delete p;
     printf("Sparse Win32 simulation: %d windows, %d uploads, %d placements. Shared-anchor dual/negative "
            "screens, cached move, partial occlusion, 4K allocation bound, split edge, shrink/release, "
-           "failure recovery passed.\n",
+           "suspend/resume and failure recovery passed.\n",
            creates, uploads, placements);
 }

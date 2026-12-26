@@ -159,8 +159,7 @@ struct WinDesktop {
         s.nextRecover = 0;
         s.cloaked = 0;
     }
-    static void destroy(Surface& s) {
-        closeWindow(s);
+    static void releaseCanvas(Surface& s) {
         if (s.dc && s.old)
             SelectObject(s.dc, s.old);
         if (s.bmp)
@@ -170,6 +169,11 @@ struct WinDesktop {
         s.dc = s.bmp = s.old = nullptr;
         s.pixels = nullptr;
         s.width = s.height = 0;
+        s.uploaded = false;
+    }
+    static void destroy(Surface& s) {
+        closeWindow(s);
+        releaseCanvas(s);
     }
     static bool init(Surface& s, H screen, int w, int h, bool trim = false) {
         if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || (unsigned long long)w * h > 48000000ull)
