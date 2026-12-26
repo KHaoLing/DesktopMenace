@@ -8,50 +8,289 @@
 #include <cassert>
 #include <cstdio>
 #include <cwchar>
-struct Win {const W* cls;RECT rect;bool shown=true,minimized=false,top=false,alive=true;D cloaked=0,pid=1;};
-static std::vector<Win*> order;static std::vector<Win*> allocated;
-static Win shell={L"Progman",{0,0,2560,1440}},app={L"Application",{100,100,1800,1350},true,false,false,true,0,2},task={L"Shell_TrayWnd",{0,1400,2560,1440},true,false,true};
-static H foreground=&shell;static bool failMove=false,failBitmap=false;static int creates=0,uploads=0,placements=0;
-static unsigned liveDibs=0;
-static Win* w(H h){return (Win*)h;}static void remove(H h){order.erase(std::remove(order.begin(),order.end(),w(h)),order.end());}
-static void firstNormal(Win* a){auto i=std::find_if(order.begin(),order.end(),[](Win* b){return !b->top;});order.insert(i,a);}
-extern "C" {
-H GetShellWindow(){return shell.alive?&shell:nullptr;} H FindWindowW(const W*,const W*){return GetShellWindow();} H GetForegroundWindow(){return foreground;}
-H GetTopWindow(H){return order.empty()?nullptr:order[0];} H GetWindow(H h,U mode){auto i=std::find(order.begin(),order.end(),w(h));if(i==order.end())return nullptr;if(mode==2)return ++i==order.end()?nullptr:*i; if(mode==3)return i==order.begin()?nullptr:*--i;return nullptr;}
-B IsWindow(H h){return h&&w(h)->alive;} B IsWindowVisible(H h){return IsWindow(h)&&w(h)->shown;} B IsIconic(H h){return IsWindow(h)&&w(h)->minimized;} long long GetWindowLongPtrW(H h,I i){return i==-20&&h&&w(h)->top?8:0;}
-I GetClassNameW(H h,W* out,I n){if(!IsWindow(h))return 0;std::wcsncpy(out,w(h)->cls,n-1);out[n-1]=0;return std::wcslen(out);} D GetWindowThreadProcessId(H h,D* p){*p=w(h)->pid;return 1;} B GetWindowRect(H h,RECT*r){if(!IsWindow(h))return 0;*r=w(h)->rect;return 1;}
-H GetAncestor(H h,U){return h;} H WindowFromPoint(POINT){return foreground;} HR DwmGetWindowAttribute(H h,D,void* out,D){*(D*)out=w(h)->cloaked;return 0;}
-H CreateWindowExW(D ex,const W*cls,const W*,D style,I x,I y,I ww,I hh,H parent,H,H,void*){assert(!parent);assert(style==0x80000000u);assert(!(ex&8));assert((ex&0x080800a0)==0x080800a0);auto a=new Win{cls,{x,y,x+ww,y+hh},false,false,false,true,0,3};allocated.push_back(a);firstNormal(a);creates++;return a;}
-B DestroyWindow(H h){remove(h);w(h)->alive=false;return 1;} B ShowWindow(H h,I cmd){w(h)->shown=cmd!=0;if(cmd==4)w(h)->minimized=false;return 1;}
-B UpdateLayeredWindow(H h,H,const POINT* p,const SIZE* s,H,const POINT*,D,const BLEND*,D){if(failBitmap)return 0;w(h)->rect={p->x,p->y,p->x+s->cx,p->y+s->cy};uploads++;return 1;}
-B SetWindowPos(H h,H after,I x,I y,I,I,U flags){if(failMove)return 0;assert(flags&platform::NOACTIVATE);auto a=w(h);if(!(flags&platform::NOMOVE)){auto r=a->rect;a->rect={x,y,x+r.right-r.left,y+r.bottom-r.top};}if(!(flags&platform::NOZORDER)){remove(h);if(!after||after==platform::notTopmost()){a->top=false;firstNormal(a);}else{auto it=std::find(order.begin(),order.end(),w(after));assert(it!=order.end());a->top=w(after)->top;order.insert(++it,a);}}if(flags&platform::SHOW)a->shown=true;placements++;return 1;}
-D GetLastError(){return 123;}
-H CreateCompatibleDC(H){return new int(0);} H CreateDIBSection(H,const BMI* b,U,void** p,H,D){auto a=new unsigned[(size_t)b->width*(-b->height)]();*p=a;liveDibs++;return a;} H SelectObject(H,H){return (H)1;} B DeleteObject(H p){delete[] (unsigned*)p;liveDibs--;return 1;} B DeleteDC(H p){delete (int*)p;return 1;}
+struct Win {
+    const W* cls;
+    RECT rect;
+    bool shown = true, minimized = false, top = false, alive = true;
+    D cloaked = 0, pid = 1;
+};
+static std::vector<Win*> order;
+static std::vector<Win*> allocated;
+static Win shell = {L"Progman", {0, 0, 2560, 1440}},
+           app = {L"Application", {100, 100, 1800, 1350}, true, false, false, true, 0, 2},
+           task = {L"Shell_TrayWnd", {0, 1400, 2560, 1440}, true, false, true};
+static H foreground = &shell;
+static bool failMove = false, failBitmap = false;
+static int creates = 0, uploads = 0, placements = 0;
+static unsigned liveDibs = 0;
+static Win* w(H h) {
+    return (Win*)h;
 }
-int main(){using namespace platform;using compositor::Rect;static WinDesktop desk;static ScreenPresenter screens;order={&task,&app,&shell};
- Rect monitors[]={{0,0,2560,1440},{3200,0,4213,1800}};screens.configure(monitors,2);static unsigned p[336*336];for(auto &v:p)v=0xffbbaa44;compositor::Tile tiles[8];int x[]={783,3440,1004,3705,312,3920,1093,4101},y[]={1045,1666,721,1541,1015,1618,1129,1594};for(int i=0;i<8;i++)tiles[i]={{x[i],y[i],x[i]+112,y[i]+112},p,1,i,112};
- auto tick=[&](u64 now,bool active,int n=8){desk.refresh(now,foreground,true);screens.present(desk,tiles,n,nullptr,nullptr,now,active);};
- tick(100,true);assert(creates==8&&uploads==8&&liveDibs==8);for(int i=0;i<8;i++){auto &a=screens.screen[i%2].tile[i];assert(a.surface.shown&&a.surface.reference==&shell);assert(desk.directlyAbove(a.surface.win,&shell)&&!topmost(a.surface.win));assert(a.surface.width==112&&a.surface.height==112);}
- auto&a=screens.screen[0].tile[0];auto&b=screens.screen[1].tile[1];
- foreground=&app;tick(200,false);assert(uploads==8&&a.surface.shown&&b.surface.shown&&desk.maskCount==0);
- // Pure movement with unchanged pixels/relative clipping is a position-only update.
- tiles[0].r={793,1045,905,1157};tick(220,false);assert(uploads==8&&w(a.surface.win)->rect.left==793);
- // Move the foreground app BELOW the global anchor: only the covered sprite fragment changes.
- app.rect={3440,1666,3496,1778};remove(&app);order.push_back(&app);tick(300,false);assert(a.surface.shown&&b.surface.shown&&desk.maskCount==1);assert(uploads==9);assert(b.surface.pixels[0]==0&&b.surface.pixels[70]==p[0]);
- remove(&app);firstNormal(&app);tick(400,false);assert(desk.maskCount==0&&b.surface.pixels[0]==p[0]);
- foreground=&shell;w(a.surface.win)->minimized=true;tick(500,true);assert(a.surface.shown&&!IsIconic(a.surface.win));
- // Force an application into the sprite band; cached frame must recover its Z order.
- remove(&app);auto pos=std::find(order.begin(),order.end(),w(a.surface.win));order.insert(pos+1,&app);tick(600,true);for(int i=0;i<8;i++)assert(desk.directlyAbove(screens.screen[i%2].tile[i].surface.win,&shell));
- shell.cloaked=2;tick(700,true);assert(!a.surface.shown&&!b.surface.shown&&a.surface.stage==1);shell.cloaked=0;tick(800,true);assert(a.surface.shown&&b.surface.shown);
- // Removing seven cats drops unused backing stores; shrink a formerly large live tile.
- tiles[0].r={100,100,436,436};tick(900,true,1);assert(a.surface.width==336&&a.surface.height==336);tiles[0].r={100,100,212,212};tick(2000,true,1);assert(a.surface.width==112&&a.surface.height==112&&liveDibs==1);
- // 4K worst-case: two opposite corners still use just two 112px buffers.
- Rect big={0,0,3840,2160};screens.configure(&big,1);assert(liveDibs==0);tiles[0].r={10,10,122,122};tiles[1].r={3700,2000,3812,2112};tick(2100,true,2);assert(liveDibs==2);unsigned long long area=0;for(auto &t:screens.screen[0].tile)area+=(unsigned long long)t.surface.width*t.surface.height;assert(area==2*112*112);
- // A cat straddling a monitor edge is split into separate, exact fragments.
- Rect pair[]={{0,0,1920,1080},{1920,0,3840,1080}};screens.configure(pair,2);tiles[0].r={1864,500,1976,612};tick(2200,true,1);assert(liveDibs==2);assert(screens.screen[0].tile[0].box.r==1920&&screens.screen[1].tile[0].box.l==1920);assert(screens.screen[0].tile[0].surface.shown&&screens.screen[1].tile[0].surface.shown);
- // External-only monitor with negative coordinates, same global reference.
- Rect ext={-1920,0,0,1080};screens.configure(&ext,1);assert(liveDibs==0);for(int i=0;i<8;i++)tiles[i].r={-1800+i*120,800,-1688+i*120,912};tick(2300,true);assert(liveDibs==8&&screens.screen[0].tile[0].surface.shown&&w(screens.screen[0].tile[0].surface.win)->rect.left==-1800);
- auto&neg=screens.screen[0].tile[0].surface;failBitmap=true;tiles[0].revision++;tick(2400,true);assert(neg.stage==4&&!neg.shown);failBitmap=false;tick(2500,true);assert(neg.shown);
- screens.clear();assert(liveDibs==0);for(auto p:allocated)delete p;
- printf("Sparse Win32 simulation: %d windows, %d uploads, %d placements. Shared-anchor dual/negative screens, cached move, partial occlusion, 4K allocation bound, split edge, shrink/release, failure recovery passed.\n",creates,uploads,placements);
+static void remove(H h) {
+    order.erase(std::remove(order.begin(), order.end(), w(h)), order.end());
+}
+static void firstNormal(Win* a) {
+    auto i = std::find_if(order.begin(), order.end(), [](Win* b) { return !b->top; });
+    order.insert(i, a);
+}
+extern "C" {
+H GetShellWindow() {
+    return shell.alive ? &shell : nullptr;
+}
+H FindWindowW(const W*, const W*) {
+    return GetShellWindow();
+}
+H GetForegroundWindow() {
+    return foreground;
+}
+H GetTopWindow(H) {
+    return order.empty() ? nullptr : order[0];
+}
+H GetWindow(H h, U mode) {
+    auto i = std::find(order.begin(), order.end(), w(h));
+    if (i == order.end())
+        return nullptr;
+    if (mode == 2)
+        return ++i == order.end() ? nullptr : *i;
+    if (mode == 3)
+        return i == order.begin() ? nullptr : *--i;
+    return nullptr;
+}
+B IsWindow(H h) {
+    return h && w(h)->alive;
+}
+B IsWindowVisible(H h) {
+    return IsWindow(h) && w(h)->shown;
+}
+B IsIconic(H h) {
+    return IsWindow(h) && w(h)->minimized;
+}
+long long GetWindowLongPtrW(H h, I i) {
+    return i == -20 && h && w(h)->top ? 8 : 0;
+}
+I GetClassNameW(H h, W* out, I n) {
+    if (!IsWindow(h))
+        return 0;
+    std::wcsncpy(out, w(h)->cls, n - 1);
+    out[n - 1] = 0;
+    return std::wcslen(out);
+}
+D GetWindowThreadProcessId(H h, D* p) {
+    *p = w(h)->pid;
+    return 1;
+}
+B GetWindowRect(H h, RECT* r) {
+    if (!IsWindow(h))
+        return 0;
+    *r = w(h)->rect;
+    return 1;
+}
+H GetAncestor(H h, U) {
+    return h;
+}
+H WindowFromPoint(POINT) {
+    return foreground;
+}
+HR DwmGetWindowAttribute(H h, D, void* out, D) {
+    *(D*)out = w(h)->cloaked;
+    return 0;
+}
+H CreateWindowExW(D ex, const W* cls, const W*, D style, I x, I y, I ww, I hh, H parent, H, H, void*) {
+    assert(!parent);
+    assert(style == 0x80000000u);
+    assert(!(ex & 8));
+    assert((ex & 0x080800a0) == 0x080800a0);
+    auto a = new Win{cls, {x, y, x + ww, y + hh}, false, false, false, true, 0, 3};
+    allocated.push_back(a);
+    firstNormal(a);
+    creates++;
+    return a;
+}
+B DestroyWindow(H h) {
+    remove(h);
+    w(h)->alive = false;
+    return 1;
+}
+B ShowWindow(H h, I cmd) {
+    w(h)->shown = cmd != 0;
+    if (cmd == 4)
+        w(h)->minimized = false;
+    return 1;
+}
+B UpdateLayeredWindow(H h, H, const POINT* p, const SIZE* s, H, const POINT*, D, const BLEND*, D) {
+    if (failBitmap)
+        return 0;
+    w(h)->rect = {p->x, p->y, p->x + s->cx, p->y + s->cy};
+    uploads++;
+    return 1;
+}
+B SetWindowPos(H h, H after, I x, I y, I, I, U flags) {
+    if (failMove)
+        return 0;
+    assert(flags & platform::NOACTIVATE);
+    auto a = w(h);
+    if (!(flags & platform::NOMOVE)) {
+        auto r = a->rect;
+        a->rect = {x, y, x + r.right - r.left, y + r.bottom - r.top};
+    }
+    if (!(flags & platform::NOZORDER)) {
+        remove(h);
+        if (!after || after == platform::notTopmost()) {
+            a->top = false;
+            firstNormal(a);
+        } else {
+            auto it = std::find(order.begin(), order.end(), w(after));
+            assert(it != order.end());
+            a->top = w(after)->top;
+            order.insert(++it, a);
+        }
+    }
+    if (flags & platform::SHOW)
+        a->shown = true;
+    placements++;
+    return 1;
+}
+D GetLastError() {
+    return 123;
+}
+H CreateCompatibleDC(H) {
+    return new int(0);
+}
+H CreateDIBSection(H, const BMI* b, U, void** p, H, D) {
+    auto a = new unsigned[(size_t)b->width * (-b->height)]();
+    *p = a;
+    liveDibs++;
+    return a;
+}
+H SelectObject(H, H) {
+    return (H)1;
+}
+B DeleteObject(H p) {
+    delete[] (unsigned*)p;
+    liveDibs--;
+    return 1;
+}
+B DeleteDC(H p) {
+    delete (int*)p;
+    return 1;
+}
+}
+int main() {
+    using namespace platform;
+    using compositor::Rect;
+    static WinDesktop desk;
+    static ScreenPresenter screens;
+    order = {&task, &app, &shell};
+    Rect monitors[] = {{0, 0, 2560, 1440}, {3200, 0, 4213, 1800}};
+    screens.configure(monitors, 2);
+    static unsigned p[336 * 336];
+    for (auto& v : p)
+        v = 0xffbbaa44;
+    compositor::Tile tiles[8];
+    int x[] = {783, 3440, 1004, 3705, 312, 3920, 1093, 4101},
+        y[] = {1045, 1666, 721, 1541, 1015, 1618, 1129, 1594};
+    for (int i = 0; i < 8; i++)
+        tiles[i] = {{x[i], y[i], x[i] + 112, y[i] + 112}, p, 1, i, 112};
+    auto tick = [&](u64 now, bool active, int n = 8) {
+        desk.refresh(now, foreground, true);
+        screens.present(desk, tiles, n, nullptr, nullptr, now, active);
+    };
+    tick(100, true);
+    assert(creates == 8 && uploads == 8 && liveDibs == 8);
+    for (int i = 0; i < 8; i++) {
+        auto& a = screens.screen[i % 2].tile[i];
+        assert(a.surface.shown && a.surface.reference == &shell);
+        assert(desk.directlyAbove(a.surface.win, &shell) && !topmost(a.surface.win));
+        assert(a.surface.width == 112 && a.surface.height == 112);
+    }
+    auto& a = screens.screen[0].tile[0];
+    auto& b = screens.screen[1].tile[1];
+    foreground = &app;
+    tick(200, false);
+    assert(uploads == 8 && a.surface.shown && b.surface.shown && desk.maskCount == 0);
+    // Pure movement with unchanged pixels/relative clipping is a position-only update.
+    tiles[0].r = {793, 1045, 905, 1157};
+    tick(220, false);
+    assert(uploads == 8 && w(a.surface.win)->rect.left == 793);
+    // Move the foreground app BELOW the global anchor: only the covered sprite fragment changes.
+    app.rect = {3440, 1666, 3496, 1778};
+    remove(&app);
+    order.push_back(&app);
+    tick(300, false);
+    assert(a.surface.shown && b.surface.shown && desk.maskCount == 1);
+    assert(uploads == 9);
+    assert(b.surface.pixels[0] == 0 && b.surface.pixels[70] == p[0]);
+    remove(&app);
+    firstNormal(&app);
+    tick(400, false);
+    assert(desk.maskCount == 0 && b.surface.pixels[0] == p[0]);
+    foreground = &shell;
+    w(a.surface.win)->minimized = true;
+    tick(500, true);
+    assert(a.surface.shown && !IsIconic(a.surface.win));
+    // Force an application into the sprite band; cached frame must recover its Z order.
+    remove(&app);
+    auto pos = std::find(order.begin(), order.end(), w(a.surface.win));
+    order.insert(pos + 1, &app);
+    tick(600, true);
+    for (int i = 0; i < 8; i++)
+        assert(desk.directlyAbove(screens.screen[i % 2].tile[i].surface.win, &shell));
+    shell.cloaked = 2;
+    tick(700, true);
+    assert(!a.surface.shown && !b.surface.shown && a.surface.stage == 1);
+    shell.cloaked = 0;
+    tick(800, true);
+    assert(a.surface.shown && b.surface.shown);
+    // Removing seven cats drops unused backing stores; shrink a formerly large live tile.
+    tiles[0].r = {100, 100, 436, 436};
+    tick(900, true, 1);
+    assert(a.surface.width == 336 && a.surface.height == 336);
+    tiles[0].r = {100, 100, 212, 212};
+    tick(2000, true, 1);
+    assert(a.surface.width == 112 && a.surface.height == 112 && liveDibs == 1);
+    // 4K worst-case: two opposite corners still use just two 112px buffers.
+    Rect big = {0, 0, 3840, 2160};
+    screens.configure(&big, 1);
+    assert(liveDibs == 0);
+    tiles[0].r = {10, 10, 122, 122};
+    tiles[1].r = {3700, 2000, 3812, 2112};
+    tick(2100, true, 2);
+    assert(liveDibs == 2);
+    unsigned long long area = 0;
+    for (auto& t : screens.screen[0].tile)
+        area += (unsigned long long)t.surface.width * t.surface.height;
+    assert(area == 2 * 112 * 112);
+    // A cat straddling a monitor edge is split into separate, exact fragments.
+    Rect pair[] = {{0, 0, 1920, 1080}, {1920, 0, 3840, 1080}};
+    screens.configure(pair, 2);
+    tiles[0].r = {1864, 500, 1976, 612};
+    tick(2200, true, 1);
+    assert(liveDibs == 2);
+    assert(screens.screen[0].tile[0].box.r == 1920 && screens.screen[1].tile[0].box.l == 1920);
+    assert(screens.screen[0].tile[0].surface.shown && screens.screen[1].tile[0].surface.shown);
+    // External-only monitor with negative coordinates, same global reference.
+    Rect ext = {-1920, 0, 0, 1080};
+    screens.configure(&ext, 1);
+    assert(liveDibs == 0);
+    for (int i = 0; i < 8; i++)
+        tiles[i].r = {-1800 + i * 120, 800, -1688 + i * 120, 912};
+    tick(2300, true);
+    assert(liveDibs == 8 && screens.screen[0].tile[0].surface.shown &&
+           w(screens.screen[0].tile[0].surface.win)->rect.left == -1800);
+    auto& neg = screens.screen[0].tile[0].surface;
+    failBitmap = true;
+    tiles[0].revision++;
+    tick(2400, true);
+    assert(neg.stage == 4 && !neg.shown);
+    failBitmap = false;
+    tick(2500, true);
+    assert(neg.shown);
+    screens.clear();
+    assert(liveDibs == 0);
+    for (auto p : allocated)
+        delete p;
+    printf("Sparse Win32 simulation: %d windows, %d uploads, %d placements. Shared-anchor dual/negative "
+           "screens, cached move, partial occlusion, 4K allocation bound, split edge, shrink/release, "
+           "failure recovery passed.\n",
+           creates, uploads, placements);
 }
