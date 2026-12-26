@@ -12,7 +12,9 @@
 #include "runtime_policy.h"
 #include "win_desktop.h"
 #include "win_screens.h"
+#include "win_fullscreen.h"
 static platform::WinDesktop desktop;
+static platform::Fullscreen fullscreen;
 static platform::ScreenPresenter presenter;
 static ScreenLayout screens;
 static H screenHandles[ScreenLayout::MAX];
@@ -235,6 +237,7 @@ static void updateSizes() {
     screens.build();
 }
 static void refreshScreens() {
+    fullscreen.reset();
     screens.n = 0;
     EnumDisplayMonitors(nullptr, nullptr, enumScreen, 0);
     if (!screens.n) {
@@ -438,10 +441,7 @@ static void choose(Cat& c) {
     c.tx = r.left + rnd(maxI(1, r.right - r.left - S));
     c.ty = r.top + rnd(maxI(1, r.bottom - r.top - S));
 }
-static void draw(Cat& c, bool show) {
-    if (!show)
-        return;
-
+static void draw(Cat& c) {
     bool motion = c.state == WALK || c.state == RUN;
     int mode = live::Sit;
     switch (c.state) {
@@ -1173,8 +1173,8 @@ static void tick() {
         return;
     }
     u64 simUs = microclock();
-    float dt =
-        clampF((float)(simUs - lastSimUs) / 1000000.f, 0, desktopAway && allCalmAsleep() ? .25f : .04f);
+    float dt = clampF((float)(simUs - lastSimUs) / 1000000.f, 0,
+                      desktopAway && timerPeriod == runtime::RestMs ? .25f : .04f);
     lastSimUs = simUs;
     GetCursorPos(&cursor);
     cursorSpeed = (int)(dist(cursor.x, cursor.y, prevCursor.x, prevCursor.y) * .04f / mx(dt, .008f));
@@ -1188,6 +1188,7 @@ static void tick() {
     H fg = GetForegroundWindow();
     desktop.refresh(now, fg);
     isDesktop = desktop.desktopForeground(fg) || (!fg && desktop.desktopAt(cursor));
+    auto rendering = fullscreen.update(now, fg, isDesktop || fg == mainWin, screens);
     if (!isDesktop && !desktopAway)
         leaveDesktop();
     else if (isDesktop && desktopAway) {
@@ -1244,13 +1245,21 @@ static void tick() {
             c.renderHeading = live::turn(c.renderHeading, live::heading(dx, dy, c.renderHeading), dt);
         }
     }
+    // Leave the lightweight sleep/wake simulation and restore polling alive,
+    // but release hidden surfaces and skip both rasterization and Z-order scans.
+    if (rendering == runtime::Hidden) {
+        if (presenter.n)
+            presenter.clear();
+        setLoop(runtime::RestMs);
+        return;
+    }
     liveSpent = 0;
     for (int j = 0; j < count; j++)
-        draw(cats[(j + drawRound) % count], true);
+        draw(cats[(j + drawRound) % count]);
     if (count)
         drawRound = (drawRound + 1) % count;
     presentScreens();
-    setLoop(runtime::interval(paused, desktopAway, allCalmAsleep()));
+    setLoop(runtime::interval(paused, desktopAway, allCalmAsleep(), rendering));
 }
 static H makeTrayIcon() {
     static unsigned char color[32 * 32 * 4], mask[32 * 4];

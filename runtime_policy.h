@@ -1,8 +1,9 @@
 #pragma once
 namespace runtime {
 constexpr unsigned ActiveMs = 16, RestMs = 250;
-inline unsigned interval(bool paused, bool away, bool calm) {
-    return paused ? 0 : away && calm ? RestMs : ActiveMs;
+enum Rendering { Normal, Reduced, Hidden };
+inline unsigned interval(bool paused, bool away, bool calm, Rendering mode = Normal) {
+    return paused ? 0 : away && (calm || mode != Normal) ? RestMs : ActiveMs;
 }
 // Change cadence only when needed. Failed registration remains retryable.
 template <class Stop, class Start>

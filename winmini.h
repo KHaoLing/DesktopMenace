@@ -168,6 +168,7 @@ API H SelectObject(H, H);
 API B DeleteObject(H);
 API B DeleteDC(H);
 API B Shell_NotifyIconW(D, NID*);
+API HR SHQueryUserNotificationState(I*);
 API HR CoInitializeEx(void*, D);
 API void CoUninitialize();
 API HR CoCreateInstance(const GUID&, void*, D, const GUID&, void**);
