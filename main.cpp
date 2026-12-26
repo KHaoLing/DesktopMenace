@@ -1433,7 +1433,8 @@ static void action(int cmd) {
         W host[64] = {};
         if (desktop.anchor) GetClassNameW(desktop.anchor, host, 64);
         if (host[0]) { add(L" / "); add(host); }
-        add(L"\n已显示的画面片段  "); number((u64)visibleTiles);
+        if (desktop.childMode && desktop.icons.list) add(L" / 图标视图");
+        add(L"\n已提交的画面片段  "); number((u64)visibleTiles);
         if (desktop.lastChildStage) {
             add(L"\n上次子窗口异常  "); number((u64)desktop.lastChildStage);
             add(L" / "); number(desktop.lastChildError);

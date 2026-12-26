@@ -718,16 +718,19 @@ int main() {
     // A live DefView can be transferred as a unit between shell windows.
     // When possible keep the same child inside that view through Win+D.
     screens.configure(pair, 2);
-    iconList.parent = &view;
-    children = {&view, &iconList};
     order = {&task, &shell, &actual, &secondary};
     desk.reset();
+    tick(35500, true, 1);
+    assert(first.shown && first.parent == &shell);
+    iconList.parent = &view; // logon can create the list after our first scan
+    children.push_back(&iconList);
     tick(36000, true, 1);
     assert(first.shown && first.parent == &view && desk.icons.aboveView(first.win));
     original = first.win;
     view.parent = &actual;
+    // No foreground event and the normal refresh interval has not elapsed.
+    screens.present(desk, tiles, 1, nullptr, nullptr, 36010, true);
     foreground = &actual;
-    tick(36010, true, 1);
     assert(first.shown && first.win == original && desk.icons.root == &actual);
     iconList.shown = false;
     tick(36020, true, 1);

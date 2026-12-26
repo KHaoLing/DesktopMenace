@@ -98,14 +98,14 @@ def sprites(app):
     for h in handles.copy():
         if cls(h) in ('Progman', 'WorkerW') and pid(h) == shell_pid:
             u.EnumChildWindows(h, add, 0)
-    return [h for h in handles if cls(h) == 'DM.Sprite' and pid(h) == app.pid]
+    return [h for h in dict.fromkeys(handles) if cls(h) == 'DM.Sprite' and pid(h) == app.pid]
 
 
-# Fur/outline pairs from live_rig.h. Check a different coat in every
-# fragment so a single surviving cat cannot satisfy the eight-cat test.
+# One match per HWND. Black and Tuxedo share their fur and ink, so two
+# separate matching windows are required even when the white bib is hidden.
 coats = [(0xf4a34c, 0x563026), (0xe88d43, 0x422d2c), (0xb68b66, 0x392823),
          (0xfffbf2, 0x574e60), (0xf0d7b5, 0x372329), (0x8293ab, 0x2b3244),
-         (0x343036, 0x211e23), (0x343036, 0x171922)]
+         (0x343036, 0x211e23), (0x343036, 0x211e23)]
 
 
 def sample(rect):
@@ -161,6 +161,7 @@ def check(label, desktop):
         seen = set()
         covered = 0
         windows = sprites(app)
+        last = "no valid sprite rectangle"
         for h in windows:
             r = w.RECT()
             if not u.GetWindowRect(h, c.byref(r)):
@@ -177,14 +178,14 @@ def check(label, desktop):
                         and pid(u.WindowFromPoint(center)) != app.pid):
                     continue
                 for index, (fur, ink) in enumerate(coats[:count]):
-                    if colors[fur] >= 80 and colors[ink] >= 10:
+                    if index not in seen and colors[fur] >= 80 and colors[ink] >= 10:
                         seen.add(index)
                         break
             elif (blue > n * .55 and
                   all(colors[fur] < 5 and colors[ink] < 5 for fur, ink in coats[:count])):
                 covered += 1
         if windows:
-            last = f"{count} cats, {last}, visible coats={sorted(seen)}, covered={covered}"
+            last = f"{count} expected, {last}, matched={len(seen)}, covered={covered}"
         ok = (len(windows) == count and minimized == desktop and
               (len(seen) == count if desktop else covered == count))
         hits = hits + 1 if ok else 0
@@ -296,7 +297,8 @@ def prevent_autostart():
 def run(folder):
     global cover, cover_hwnd, app
     exe = shutil.copy2(args.exe, folder)
-    (Path(folder) / 'DesktopMenace.ini').write_text('[cat]\nkind=2\ncount=' + str(count) + '\nfollow=0\nspeed=0\nmischief=0\n')
+    (Path(folder) / 'DesktopMenace.ini').write_text(
+        f'[cat]\nkind=2\ncount={count}\nfollow=0\nspeed=0\nmischief=0\n')
     cover = tk.Tk()
     cover.title('Win+D test cover')
     cover.configure(background='#13579b')

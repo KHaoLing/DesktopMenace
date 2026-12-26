@@ -106,7 +106,9 @@ struct WinDesktop {
         shellPid = 0;
         if (shell)
             GetWindowThreadProcessId(shell, &shellPid);
-        if (!icons.matches(shell, shellPid) || !icons.visible())
+        // At logon the view can precede its list, especially with startup
+        // enabled. Upgrade a provisional root as soon as that list exists.
+        if (!icons.list || !icons.matches(shell, shellPid) || !icons.visible())
             icons = IconHost::find(shell, shellPid);
         if (failedView != icons.view) {
             failedView = nullptr;
@@ -142,11 +144,13 @@ struct WinDesktop {
         maskComplete = false;
         if (!shell || !belongsTo(shell, shellPid))
             return;
+        // A DefView handoff can precede the foreground notification.
+        // Re-resolve its root now so the same child can remain on-screen.
+        if (icons.root && !icons.matches(shell, shellPid))
+            refresh(now, prevForeground, true);
+        if (!shell || !shellPid)
+            return;
         if (icons.root) {
-            if (!icons.matches(shell, shellPid)) {
-                nextScan = 0;
-                return;
-            }
             if (!icons.visible())
                 return;
             if (now >= retryChildAt) {
