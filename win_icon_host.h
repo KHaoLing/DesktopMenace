@@ -26,32 +26,45 @@ inline unsigned cloak(H h) {
 struct IconHost {
     H root = nullptr, view = nullptr;
     D pid = 0;
+    // Some shell builds composite the icon view separately. When its list
+    // is present, render inside that view and travel with it across roots.
+    H list = nullptr;
+    H parent() const { return list ? view : root; }
     bool matches(H shell, D shellPid) const {
         return root && view && pid == shellPid && belongsTo(root, pid) && belongsTo(view, pid) &&
                (root == shell || sameClass(root, L"WorkerW")) && GetAncestor(root, 2) == root &&
-               GetAncestor(view, 1) == root && sameClass(view, L"SHELLDLL_DefView");
+               GetAncestor(view, 1) == root && sameClass(view, L"SHELLDLL_DefView") &&
+               (!list || (belongsTo(list, pid) && GetAncestor(list, 1) == view &&
+                          sameClass(list, L"SysListView32")));
     }
     bool visible() const {
-        return root && IsWindowVisible(root) && !IsIconic(root) && !cloak(root);
+        return root && IsWindowVisible(parent()) && !IsIconic(root) && !cloak(root);
     }
     static IconHost find(H shell, D shellPid) {
         if (!shell || !shellPid || !belongsTo(shell, shellPid) || !sameClass(shell, L"Progman"))
             return {};
+        IconHost hidden;
         H worker = nullptr;
         for (int i = 0; i < 256; ++i) {
             H candidate = i == 0 ? shell : worker;
             if (belongsTo(candidate, shellPid)) {
                 H icons = FindWindowExW(candidate, nullptr, L"SHELLDLL_DefView", nullptr);
                 IconHost host{candidate, icons, shellPid};
-                if (host.matches(shell, shellPid))
-                    return host;
+                if (host.matches(shell, shellPid)) {
+                    H list = FindWindowExW(icons, nullptr, L"SysListView32", nullptr);
+                    if (list && belongsTo(list, shellPid) && IsWindowVisible(icons))
+                        host.list = list;
+                    if (host.visible())
+                        return host;
+                    hidden = host;
+                }
             }
             H next = FindWindowExW(nullptr, worker, L"WorkerW", nullptr);
             if (!next || next == worker)
                 break;
             worker = next;
         }
-        return {};
+        return hidden;
     }
     // A child inherits the input and stacking domain of the desktop. It can
     // only move ahead of its siblings. Leave other cats in their current order.
@@ -59,7 +72,7 @@ struct IconHost {
         H h = sprite;
         for (int i = 0; i < 256; ++i) {
             H next = GetWindow(h, 2); // GW_HWNDNEXT within this parent
-            if (next == view)
+            if (next == (list ? list : view))
                 return true;
             if (!next || next == h || next == sprite)
                 return false;
@@ -70,7 +83,7 @@ struct IconHost {
     bool position(int x, int y, int w, int h, POINT& origin) const {
         origin = {x, y};
         RECT client = {};
-        return ScreenToClient(root, &origin) && GetClientRect(root, &client) &&
+        return ScreenToClient(parent(), &origin) && GetClientRect(parent(), &client) &&
                origin.x >= client.left && origin.y >= client.top &&
                origin.x + w <= client.right && origin.y + h <= client.bottom;
     }
@@ -83,7 +96,7 @@ struct IconHost {
         auto set = (ContextFn)GetProcAddress(user, "SetThreadDpiAwarenessContext");
         H prior = nullptr;
         if (context || set) {
-            H target = context ? context(root) : nullptr;
+            H target = context ? context(parent()) : nullptr;
             if (!target || !set || !(prior = set(target))) {
                 error = (u32)GetLastError();
                 return nullptr;
@@ -93,7 +106,7 @@ struct IconHost {
         constexpr D layered = 0x80000, transparent = 0x20, noNotify = 4, noActivate = 0x08000000;
         H result = CreateWindowExW(layered | transparent | noNotify | noActivate, L"DM.Sprite",
                                    L"Desktop Menace Screen", child | clipSiblings, 0, 0, w, h,
-                                   root, nullptr, instance, nullptr);
+                                   parent(), nullptr, instance, nullptr);
         error = result ? 0 : (u32)GetLastError();
         if (prior)
             set(prior);

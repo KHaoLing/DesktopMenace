@@ -62,6 +62,9 @@ bind(u, "GetAncestor", H, H, I)
 bind(u, "WindowFromPoint", H, w.POINT)
 bind(u, "GetWindowRect", I, H, w.LPRECT)
 bind(u, "GetParent", H, H)
+bind(u, "GetWindowLongPtrW", c.c_ssize_t, H, I)
+bind(u, "GetForegroundWindow", H)
+bind(u, "GetWindow", H, H, I)
 bind(u, "IsWindowVisible", I, H)
 bind(u, "IsIconic", I, H)
 bind(u, "PostMessageW", I, H, I, w.WPARAM, w.LPARAM)
@@ -124,6 +127,22 @@ def sample(rect):
         u.ReleaseDC(None, screen)
 
 
+def desktop_tree():
+    # Log shell classes and bounds only. No titles, screenshots or user paths.
+    def inspect(h, _):
+        if cls(h) in ('Progman', 'WorkerW', 'SHELLDLL_DefView', 'SysListView32', 'DM.Sprite'):
+            box = w.RECT()
+            u.GetWindowRect(h, c.byref(box))
+            print('Desktop:', cls(h), h, 'parent', u.GetParent(h), 'prev', cls(u.GetWindow(h, 3)),
+                  'visible', u.IsWindowVisible(h), 'ex', hex(u.GetWindowLongPtrW(h, -20)),
+                  'bounds', box.left, box.top, box.right, box.bottom, flush=True)
+            if cls(h) in ('Progman', 'WorkerW') and pid(h) == shell_pid and h == u.GetAncestor(h, 2):
+                u.EnumChildWindows(h, cb, 0)
+        return True
+    cb = ENUM(inspect)
+    u.EnumWindows(cb, 0)
+
+
 def check(label, desktop):
     # Three consecutive samples exclude a single frame left over from shell animation.
     end, hits, last = time.monotonic() + 6, 0, "no sprite"
@@ -152,6 +171,7 @@ def check(label, desktop):
             print(f"PASS {label}  {last}", flush=True)
             return
         time.sleep(.12)
+    desktop_tree()
     raise RuntimeError(f"{label} failed, check shell shortcut and compositor. {last}")
 
 
@@ -242,6 +262,7 @@ def run(folder):
             try:
                 check("ordinary window", False)
                 win_d()
+                desktop_tree()
                 check("first Win+D", True)
                 win_d()
                 check("restore", False)

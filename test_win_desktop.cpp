@@ -575,6 +575,136 @@ int main() {
     desk.reset();
     assert(!desk.choose(frame));
     puts("3,000 hidden HWNDs, foreground mask race, 1,024-mask limit, cycles and recovery passed.");
+    // Realistic Explorer trees. Old Windows: WorkerW -> DefView. Show
+    // Desktop can raise Progman above that host and leave applications
+    // covering the whole monitor farther down in the global stack.
+    view.parent = &actual;
+    children = {&view};
+    Win lookalike = {L"WorkerW", {0, 0, 3840, 1080}, true, false, false, true, 0, 8};
+    order = {&task, &lookalike, &aux, &actual, &shell, &secondary};
+    screens.configure(pair, 2);
+    secondary.rect = {0, 0, 1920, 1080};
+    app.rect = {1920, 0, 3840, 1080};
+    for (int i = 0; i < 8; ++i) {
+        int left = (i % 2) * 1920 + 100 + (i / 2) * 128;
+        tiles[i].r = {left, 100, left + 112, 212};
+    }
+    foreground = &shell;
+    tick(4000, true);
+    auto& first = screens.screen[0].tile[0].surface;
+    auto checkChildren = [&](H host) {
+        assert(desk.childMode && desk.icons.root == host && desk.icons.view == &view);
+        assert(desk.maskCount == 0 && dpiContext == &app && liveDibs == 8);
+        for (int i = 0; i < 8; ++i) {
+            auto& surf = screens.screen[i % 2].tile[i].surface;
+            assert(surf.shown && !surf.stage && IsWindowVisible(surf.win));
+            assert(surf.parent == host && GetAncestor(surf.win, 1) == host);
+            assert(!topmost(surf.win) && desk.icons.aboveView(surf.win));
+            assert(w(surf.win)->opaque == 112 * 112);
+            assert(std::find(order.begin(), order.end(), w(surf.win)) == order.end());
+        }
+    };
+    checkChildren(&actual);
+    H original = first.win;
+    const int initialUploads = uploads, initialCreates = creates, initialMoves = placements;
+    H focus[] = {&shell, &task, nullptr, &app, &actual, &dragGap, &view, &secondary};
+    nextCalls = 0;
+    for (int i = 0; i < 1024; ++i) {
+        shell.top = i % 3 == 0;
+        actual.top = i % 5 == 0;
+        dragGap.shown = i % 7 == 0;
+        order = (i % 2) ? std::vector<Win*>{&task, &app, &dragGap, &actual, &shell, &secondary}
+                        : std::vector<Win*>{&task, &shell, &dragGap, &actual, &secondary, &app};
+        foreground = focus[(i / 2) % 8];
+        tick(4010 + i, desk.desktopForeground(foreground));
+        checkChildren(&actual);
+        assert(first.win == original);
+    }
+    assert(uploads == initialUploads && creates == initialCreates && placements == initialMoves);
+    assert(nextCalls == 0); // no top-level Z scan in the desktop subtree
+    shell.top = actual.top = false;
+    foreground = &actual;
+    // Clicking the desktop may raise DefView above all children. Repair
+    // only sibling order without resetting the animation or cached pixels.
+    remove(&view);
+    children.insert(children.begin(), &view);
+    tick(5100, true);
+    checkChildren(&actual);
+    assert(placements == initialMoves + 8 && creates == initialCreates && uploads == initialUploads);
+    actual.shown = false;
+    screens.suspend();
+    actual.shown = true;
+    assert(!IsWindowVisible(first.win) && !liveDibs);
+    tick(5110, true);
+    checkChildren(&actual);
+    // Win11: the icon view moves under Progman; the old host is still
+    // alive. Rebind each tile and dispose of every previous child.
+    view.parent = &shell;
+    tick(5120, true);
+    assert(!IsWindow(original) && first.win != original && creates == initialCreates + 8);
+    checkChildren(&shell);
+    // Explorer can recycle a handle. Never hide/destroy the new owner.
+    Win* recycled = w(first.win);
+    recycled->pid = 8;
+    recycled->cls = L"Foreign";
+    tick(5130, true);
+    assert(first.win != recycled && recycled->alive && recycled->shown);
+    checkChildren(&shell);
+    remove(recycled);
+    recycled->alive = false;
+    // Stop drawing when Explorer is gone, then recover without a restart.
+    shell.alive = false;
+    tick(5140, true);
+    assert(!first.shown && !desk.anchor);
+    shell.alive = true;
+    shell.pid = view.pid = 9;
+    for (auto child : children)
+        if (child != &view) child->alive = false;
+    children = {&view};
+    tick(5150, true);
+    checkChildren(&shell);
+    assert(desk.shellPid == 9);
+    screens.clear();
+    shell.pid = view.pid = 1;
+    Rect extended[] = {{-1920, -100, 0, 980}, {0, 0, 1920, 1080}};
+    shell.rect = {-1920, -100, 1920, 1080};
+    screens.configure(extended, 2);
+    tiles[0].r = {-40, 120, 72, 232};
+    tick(5160, true, 1);
+    auto& right = screens.screen[1].tile[0].surface;
+    assert(first.shown && right.shown && first.parent == &shell && right.parent == &shell);
+    assert(w(first.win)->rect.left == 1880 && w(first.win)->rect.top == 220);
+    assert(w(first.win)->opaque == 40 * 112 && w(right.win)->opaque == 72 * 112);
+    assert(w(right.win)->rect.left == 1920 && w(right.win)->rect.right == 1992);
+    int previousUploads = uploads;
+    // Origin moved while screen-space pixels stayed identical.
+    shell.rect.left -= 100;
+    tick(5170, true, 1);
+    assert(uploads == previousUploads && w(first.win)->rect.left == 1980);
+    screens.clear();
+    // A real shell can reject child creation. The next frame uses only
+    // non-topmost popups and the native path retries when it is available.
+    screens.configure(pair, 2);
+    shell.rect = {0, 0, 3840, 1080};
+    tiles[0].r = {100, 100, 212, 212};
+    foreground = &shell;
+    order = {&task, &shell, &secondary};
+    failChild = true;
+    tick(5200, true, 1);
+    assert(dpiContext == &app && !first.shown && first.stage == 2 && desk.lastChildError == 123);
+    failChild = false;
+    tick(5216, true, 1);
+    assert(first.shown && !first.parent && !desk.childMode && !topmost(first.win));
+    assert(w(first.win)->opaque == 112 * 112 && desk.directlyAbove(first.win, &shell));
+    tick(35200, true, 1);
+    assert(first.shown && first.parent == &shell && w(first.win)->opaque == 112 * 112);
+    screens.clear();
+    // A view belonging to some other process cannot authorize attachment.
+    view.pid = 8;
+    assert(!IconHost::find(&shell, 1).root);
+    assert(liveDibs == 0 && children.size() == 1);
+    puts("Explorer child surfaces: 1024 order/focus changes, 8 cats, 2 layouts, parent change, DPI,"
+         " HWND reuse, hidden parent, split negative screens, guarded fallback and recovery passed.");
     for (auto p : allocated)
         delete p;
     printf("Sparse Win32 simulation: %d windows, %d uploads, %d placements. Shared-anchor dual/negative "

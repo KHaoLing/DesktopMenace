@@ -98,7 +98,7 @@ struct WinDesktop {
         shellPid = 0;
         if (shell)
             GetWindowThreadProcessId(shell, &shellPid);
-        if (!icons.matches(shell, shellPid))
+        if (!icons.matches(shell, shellPid) || !icons.visible())
             icons = IconHost::find(shell, shellPid);
         if (failedView != icons.view) {
             failedView = nullptr;
@@ -124,7 +124,7 @@ struct WinDesktop {
         if (!maskComplete)
             return nullptr;
         if (childMode)
-            return icons.visible() && icons.matches(shell, shellPid) ? anchor : nullptr;
+            return anchor;
         return reliable(anchor) ? anchor : nullptr;
     }
     void prepareOcclusion(u64 now = 0, bool active = false) {
@@ -297,13 +297,19 @@ struct WinDesktop {
         return true;
     }
     bool ensure(Surface& s, H instance, const Frame& f, u64 now, bool active) {
-        H parent = childMode ? icons.root : nullptr;
+        H parent = childMode ? icons.parent() : nullptr;
         if (s.win && (!owned(s.win) || s.parent != parent ||
                       (parent && GetAncestor(s.win, 1) != parent)))
             closeWindow(s);
         s.reference = anchor;
         if (childMode) {
             if (!s.win) {
+                if (!icons.matches(shell, shellPid)) {
+                    nextScan = 0;
+                    s.stage = 1;
+                    s.error = 0;
+                    return false;
+                }
                 s.win = icons.create(instance, f.w, f.h, s.error);
                 if (!s.win) {
                     s.stage = 2;
@@ -423,8 +429,7 @@ struct WinDesktop {
     }
     bool presentChild(Surface& s, const Frame& f, H screen) {
         auto attached = [&] {
-            return owned(s.win) && s.parent == icons.root && GetAncestor(s.win, 1) == icons.root &&
-                   icons.matches(shell, shellPid);
+            return owned(s.win) && s.parent == icons.parent() && GetAncestor(s.win, 1) == s.parent;
         };
         auto invalid = [&] {
             hide(s);
