@@ -35,6 +35,7 @@ def main():
             print(f"{cxx} passed {len(sources)} tests.", flush=True)
         if os.environ.get("GITHUB_ACTIONS") == "true":
             subprocess.run(["python3", str(root / "tools" / "hiss_review.py"), "--cxx", options.cxx[0], "--out", str(root / "build-output")], check=True)
+            subprocess.run(["python3", str(root / "tools" / "hiss_ab.py"), "--cxx", options.cxx[0], "--out", str(root / "build-output")], check=True)
 
 
 if __name__ == "__main__":
