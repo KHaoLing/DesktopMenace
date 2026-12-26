@@ -3,7 +3,10 @@ namespace runtime {
 constexpr unsigned ActiveMs = 16, RestMs = 250;
 enum Rendering { Normal, Reduced, Hidden };
 inline unsigned interval(bool paused, bool away, bool calm, Rendering mode = Normal) {
-    return paused ? 0 : away && (calm || mode != Normal) ? RestMs : ActiveMs;
+    // A fullscreen app on another monitor must not slow down visible, awake cats.
+    // Full coverage is handled separately by tick(); keep the normal cadence until
+    // every cat has finished its sleep transition.
+    return paused ? 0 : away && (calm || mode == Hidden) ? RestMs : ActiveMs;
 }
 // On an HWND, SetTimer with the same ID replaces the existing timer. Keep
 // the old tick source until replacement succeeds, so a failed 16/250 ms

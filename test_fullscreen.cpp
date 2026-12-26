@@ -55,7 +55,7 @@ int main() {
     auto check = [&](Rendering expected) {
         t += 250;
         assert(monitor.update(t, app, false, screens) == expected);
-        assert(interval(false, true, false, expected) == (expected == Normal ? ActiveMs : RestMs));
+        assert(interval(false, true, false, expected) == (expected == Hidden ? RestMs : ActiveMs));
         assert(interval(true, true, false, expected) == 0);
     };
     state = 3; // Direct3D

@@ -3,8 +3,9 @@
 #include "desktop_layer.h"
 #include "platform_surface.h"
 #include "screen_compositor.h"
-// Windows presentation backend. No SetParent, Explorer child HWNDs, or
-// undocumented shell messages. Shell handles are read-only Z-order references.
+#include "zorder_policy.h"
+// Windows presentation backend. No SetParent or undocumented shell messages.
+// Shell handles (including a read-only icon-view lookup) are never modified.
 namespace platform {
 constexpr U NOACTIVATE = 0x10, NOSIZE = 1, NOMOVE = 2, NOZORDER = 4, NOOWNERZORDER = 0x200, SHOW = 0x40;
 constexpr long long EX_TOPMOST = 8;
@@ -58,6 +59,22 @@ struct WinDesktop {
     H maskWindows[MaxMasks];
     int maskCount = 0;
     bool maskComplete = false;
+    // Preserve last failure across tray focus changes and successful frames.
+    int lastStage = 0, lastMaskCount = 0;
+    u32 lastError = 0;
+    u64 lastFailureAt = 0;
+    W lastAnchor[64] = {}, lastBlocker[64] = {};
+    H zBlocker = nullptr;
+    void recordFailure(const Surface& s, u64 now) {
+        if (!s.stage) return;
+        lastStage = s.stage;
+        lastError = s.error;
+        lastMaskCount = maskCount;
+        lastFailureAt = now;
+        lastAnchor[0] = lastBlocker[0] = 0;
+        if (anchor) GetClassNameW(anchor, lastAnchor, 64);
+        if (s.stage == 5 && zBlocker) GetClassNameW(zBlocker, lastBlocker, 64);
+    }
     bool desktop(H h) const {
         if (!h)
             return false;
@@ -105,26 +122,38 @@ struct WinDesktop {
         maskComplete = false;
         if (!shell)
             return;
-        // Find the highest usable desktop root in the live global Z-order. Tiny
-        // placeholder WorkerWs do not qualify. No per-monitor rectangle matching.
+        // Prefer a real icon host over a shell-owned auxiliary WorkerW.
+        // When a stronger root appears, windows above it no longer need masks.
+        int rank = 0;
+        bool masksValid = true;
         H h = GetTopWindow(nullptr);
         int visited = 0;
         for (; h && visited < MaxVisits; visited++) {
             const bool visible = IsWindowVisible(h) != 0;
-            if (visible && !anchor && reliable(h)) {
+            if (visible && reliable(h)) {
                 RECT r = {};
-                if (GetWindowRect(h, &r) && r.right - r.left >= 112 && r.bottom - r.top >= 112)
-                    anchor = h;
-            } else if (visible && anchor && !IsIconic(h) && !desktop(h) && !catWindow(h) && !cloak(h)) {
+                if (GetWindowRect(h, &r) && r.right - r.left >= 112 && r.bottom - r.top >= 112) {
+                    int candidate = FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr) ? 3 :
+                                    h == shell ? 2 : 1;
+                    if (candidate > rank) {
+                        anchor = h;
+                        rank = candidate;
+                        maskCount = 0;
+                        masksValid = true;
+                    }
+                }
+            } else if (visible && anchor && masksValid && !IsIconic(h) && !desktop(h) &&
+                       !catWindow(h) && !cloak(h)) {
                 RECT r = {};
                 if (!GetWindowRect(h, &r)) {
-                    return;
-                }
-                if (r.right > r.left && r.bottom > r.top) {
-                    if (maskCount >= MaxMasks)
-                        return;
-                    maskWindows[maskCount] = h;
-                    masks[maskCount++] = {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom};
+                    masksValid = false;
+                } else if (r.right > r.left && r.bottom > r.top) {
+                    if (maskCount >= MaxMasks) {
+                        masksValid = false;
+                    } else {
+                        maskWindows[maskCount] = h;
+                        masks[maskCount++] = {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom};
+                    }
                 }
             }
             H next = GetWindow(h, 2);
@@ -132,7 +161,7 @@ struct WinDesktop {
                 return;
             h = next;
         }
-        maskComplete = !h && anchor != nullptr;
+        maskComplete = !h && anchor != nullptr && masksValid;
     }
     void reset() {
         nextScan = 0;
@@ -288,21 +317,28 @@ struct WinDesktop {
             }
         return false;
     }
-    // Find the live window immediately above the reference, skipping only our own sprites.
-    static H preceding(H reference) {
-        H h = GetWindow(reference, 3);
-        for (int i = 0; h && catWindow(h) && i < 128; i++)
-            h = GetWindow(h, 3);
-        return h;
+    // Only skip proven nonvisual windows, not all shell or layered windows.
+    static zorder::Kind visualKind(H h) {
+        if (!IsWindow(h)) return zorder::Unknown;
+        if (catWindow(h) || !IsWindowVisible(h) || IsIconic(h) || cloak(h))
+            return zorder::Skip;
+        RECT r = {};
+        if (!GetWindowRect(h, &r)) return zorder::Unknown;
+        return r.right <= r.left || r.bottom <= r.top ? zorder::Skip : zorder::Barrier;
     }
-    static bool directlyAbove(H cat, H reference) {
-        H h = GetWindow(cat, 2);
-        for (int i = 0; h && catWindow(h) && i < 128; i++)
-            h = GetWindow(h, 2);
-        return h == reference && !topmost(cat);
+    static zorder::Result<H> preceding(H reference) {
+        return zorder::insertion(reference, MaxVisits, [](H h) { return GetWindow(h, 3); },
+                                 visualKind, topmost);
+    }
+    static bool directlyAbove(H cat, H reference, H* blocker = nullptr) {
+        auto r = zorder::above(cat, reference, MaxVisits, [](H h) { return GetWindow(h, 2); },
+                               visualKind, topmost);
+        if (blocker) *blocker = r.window;
+        return r.ok;
     }
     bool present(Surface& s, const Frame& f, H screen, bool active) {
         H ref = choose(f);
+        zBlocker = nullptr;
         s.reference = ref;
         if (!deskLayer::canPresent(false, ref != nullptr, s.win && IsWindow(s.win))) {
             hide(s);
@@ -361,15 +397,33 @@ struct WinDesktop {
             }
             shown = false;
         }
-        bool order = directlyAbove(s.win, ref);
+        bool order = directlyAbove(s.win, ref, &zBlocker);
         if (!order || !shown || move) {
-            H prev = preceding(ref);
-            H after = (!prev || topmost(prev)) ? (topmost(s.win) ? notTopmost() : nullptr) : prev;
+            // Reposition an unsafe sprite while hidden and verify before showing.
+            if (!order && shown) {
+                hide(s);
+                if (IsWindowVisible(s.win)) {
+                    closeWindow(s);
+                    s.stage = 5;
+                    return false;
+                }
+                shown = false;
+            }
+            H after = nullptr;
+            if (!order) {
+                auto prev = preceding(ref);
+                if (!prev.ok) {
+                    zBlocker = prev.window;
+                    hide(s);
+                    s.stage = 5;
+                    s.error = 0;
+                    return false;
+                }
+                after = prev.window;
+            }
             U flags = NOACTIVATE | NOOWNERZORDER | NOSIZE;
             if (order)
                 flags |= NOZORDER;
-            if (!shown)
-                flags |= SHOW;
             if (!SetWindowPos(s.win, after, f.x, f.y, 0, 0, flags)) {
                 s.stage = 3;
                 s.error = GetLastError();
@@ -379,7 +433,27 @@ struct WinDesktop {
         }
         // Fail closed if the shell reordered during the operation or placed us in
         // a different band. Never keep an unexpected global overlay on screen.
-        if (!reliable(ref) || !directlyAbove(s.win, ref) || !IsWindowVisible(s.win)) {
+        if (!reliable(ref) || !directlyAbove(s.win, ref, &zBlocker)) {
+            hide(s);
+            s.stage = 5;
+            s.error = 0;
+            nextScan = 0;
+            return false;
+        }
+        if (!foregroundSafe(ref, f)) {
+            hide(s);
+            s.stage = 8;
+            s.error = 0;
+            return false;
+        }
+        if (!shown && !SetWindowPos(s.win, nullptr, 0, 0, 0, 0,
+                                    NOACTIVATE | NOOWNERZORDER | NOSIZE | NOMOVE | NOZORDER | SHOW)) {
+            s.stage = 3;
+            s.error = GetLastError();
+            hide(s);
+            return false;
+        }
+        if (!IsWindowVisible(s.win) || !reliable(ref) || !directlyAbove(s.win, ref, &zBlocker)) {
             hide(s);
             s.stage = 5;
             s.error = 0;

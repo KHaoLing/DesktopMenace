@@ -22,6 +22,8 @@ static Win shell = {L"Progman", {0, 0, 2560, 1440}},
 static H foreground = &shell;
 static bool failMove = false, failBitmap = false;
 static H failHide = nullptr;
+static Win* pinnedGap = nullptr;
+static Win* iconHost = nullptr;
 static int creates = 0, uploads = 0, placements = 0;
 static unsigned liveDibs = 0;
 static Win* cycleEnd = nullptr;
@@ -43,6 +45,9 @@ H GetShellWindow() {
 }
 H FindWindowW(const W*, const W*) {
     return GetShellWindow();
+}
+H FindWindowExW(H parent, H, const W* cls, const W*) {
+    return parent == iconHost && std::wcscmp(cls, L"SHELLDLL_DefView") == 0 ? iconHost : nullptr;
 }
 H GetForegroundWindow() {
     return foreground;
@@ -153,7 +158,9 @@ B SetWindowPos(H h, H after, I x, I y, I, I, U flags) {
             auto it = std::find(order.begin(), order.end(), w(after));
             assert(it != order.end());
             a->top = w(after)->top;
-            order.insert(++it, a);
+            // Model a native band/owner constraint keeping this helper below the sprite.
+            if (after == pinnedGap) order.insert(it, a);
+            else order.insert(++it, a);
         }
     }
     if (flags & platform::SHOW)
@@ -377,6 +384,44 @@ int main() {
     assert(!scan() && nextCalls == WinDesktop::MaxVisits);
     cycleEnd = cycleTo = nullptr;
     assert(scan() == &shell && desk.maskCount == 0);
+    // A persistent invisible helper can remain between a sprite and its anchor.
+    Win dragGap = {L"SysDragImage", {0, 0, 3840, 1080}, false};
+    Win cloakGap = {L"Helper", {0, 0, 3840, 1080}, true, false, false, true, 1};
+    Win zeroGap = {L"Helper", {0, 0, 0, 0}};
+    Win secondary = {L"Application", {1920, 0, 3840, 1080}, true, false, false, true, 0, 2};
+    shell.rect = {0, 0, 3840, 1080};
+    foreground = &shell;
+    order = {&task, &secondary, &dragGap, &cloakGap, &zeroGap, &shell};
+    screens.configure(pair, 2);
+    tiles[0].r = {100, 100, 212, 212};
+    pinnedGap = &dragGap;
+    tick(3000, true, 1);
+    auto& fixed = screens.screen[0].tile[0].surface;
+    H keep = fixed.win;
+    assert(fixed.shown && keep && desk.directlyAbove(keep, &shell));
+    remove(keep);
+    order.insert(order.begin() + 2, w(keep));
+    int beforePlaces = placements, beforeCreates = creates;
+    tick(3016, true, 1);
+    assert(fixed.shown && fixed.win == keep && placements == beforePlaces && creates == beforeCreates);
+    // A visible helper must not be ignored, even if placement is constrained.
+    dragGap.shown = true;
+    tick(3032, true, 1);
+    assert(!fixed.shown && fixed.stage == 5 && desk.lastStage == 5);
+    assert(std::wcscmp(desk.lastBlocker, L"SysDragImage") == 0);
+    dragGap.shown = false;
+    tick(3048, true, 1);
+    assert(fixed.shown && fixed.win == keep && desk.lastStage == 5);
+    screens.clear();
+    pinnedGap = nullptr;
+    // A large auxiliary WorkerW is not preferred over a verified icon host.
+    Win aux = {L"WorkerW", {0, 0, 3840, 1080}};
+    Win actual = {L"WorkerW", {0, 0, 3840, 1080}};
+    iconHost = &actual;
+    order = {&task, &aux, &shell, &secondary, &actual};
+    assert(scan() == &actual && desk.maskCount == 0);
+    iconHost = nullptr;
+    assert(scan() == &shell && desk.maskCount == 1);
     desk.reset();
     assert(!desk.choose(frame));
     puts("3,000 hidden HWNDs, foreground mask race, 1,024-mask limit, cycles and recovery passed.");

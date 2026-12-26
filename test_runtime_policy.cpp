@@ -39,5 +39,8 @@ int main() {
     changeTimer(current, 16, stop, start);
     assert(current == 16);
     assert(session(0x11, false) == Save && session(0x16, false) == None && session(0x16, true) == Exit);
-    puts("16/250ms cadence, timer cancellation/retry and confirmed/cancelled shutdown policy passed.");
+    assert(interval(false, true, false, Reduced) == ActiveMs);
+    assert(interval(false, true, true, Reduced) == RestMs);
+    assert(interval(false, true, false, Hidden) == RestMs);
+    puts("16/250ms cadence, timer cancellation/retry and shutdown policy passed.");
 }

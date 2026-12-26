@@ -1407,8 +1407,34 @@ static void action(int cmd) {
                 L"开机自启动", 0x30);
         break;
     }
+    case 51: {
+        W info[512] = {};
+        int n = 0;
+        auto add = [&](const W* s) {
+            while (*s && n < 511) info[n++] = *s++;
+            info[n] = 0;
+        };
+        auto number = [&](u64 v) {
+            W digits[21] = {};
+            int i = 0;
+            do { digits[i++] = (W)(L'0' + v % 10); v /= 10; } while (v);
+            while (i && n < 511) info[n++] = digits[--i];
+            info[n] = 0;
+        };
+        add(L"最近一次显示失败（恢复后仍保留）\nStage: "); number(desktop.lastStage);
+        add(L"\nError: "); number(desktop.lastError);
+        add(L"\nAnchor: "); add(desktop.lastAnchor[0] ? desktop.lastAnchor : L"(none)");
+        add(L"\nBlocker: "); add(desktop.lastBlocker[0] ? desktop.lastBlocker : L"(none)");
+        add(L"\nMasks: "); number((u64)desktop.lastMaskCount);
+        if (desktop.lastFailureAt) {
+            add(L"\nAgo (ms): "); number(GetTickCount64() - desktop.lastFailureAt);
+        }
+        add(L"\nCurrent fullscreen mode: "); number((u64)fullscreen.mode);
+        MessageBoxW(mainWin, info, L"显示诊断", 0x40);
+        break;
+    }
     case 50:
-        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.6\n\n几只生活在你电脑里的猫。",
+        MessageBoxW(mainWin, L"桌面小恶霸 · Desktop Menace\nv1.6.1\n\n几只生活在你电脑里的猫。",
                     L"关于桌面小恶霸", 0x40);
         break;
     default:
@@ -1480,6 +1506,7 @@ static void popup() {
     int status = startup::registered();
     menuItem(m, 19, L"开机自启动", status == 1, status < 0);
     menuItem(m, 18, L"刷新桌面显示");
+    menuItem(m, 51, L"显示诊断");
     menuItem(m, 50, L"关于桌面小恶霸");
     sep(m);
     menuItem(m, 12, L"退出");
