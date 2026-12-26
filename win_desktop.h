@@ -45,18 +45,17 @@ struct Surface {
     int width, height;
 };
 struct WinDesktop {
-    static constexpr int MAX = 1024;
-    deskLayer::Candidate candidates[MAX];
-    H handles[MAX];
-    int n = 0;
+    // Hidden HWNDs do not cost a mask. An unstable/cyclic Z-order must
+    // still terminate, even if no visible windows are encountered.
+    static constexpr int MaxVisits = 16384;
+    static constexpr int MaxMasks = 1024;
     H shell = nullptr;
     D shellPid = 0;
     u64 nextScan = 0;
     H prevForeground = nullptr;
-    bool complete = false;
     H anchor = nullptr;
-    deskLayer::Rect masks[MAX];
-    H maskWindows[MAX];
+    deskLayer::Rect masks[MaxMasks];
+    H maskWindows[MaxMasks];
     int maskCount = 0;
     bool maskComplete = false;
     bool desktop(H h) const {
@@ -75,37 +74,14 @@ struct WinDesktop {
             return;
         nextScan = now + 100;
         prevForeground = foreground;
-        n = 0;
-        complete = false;
+        maskComplete = false;
         shell = GetShellWindow();
         if (!shell)
             shell = FindWindowW(L"Progman", nullptr);
         shellPid = 0;
         if (shell)
             GetWindowThreadProcessId(shell, &shellPid);
-        // Bounded traversal: GetWindow(GW_HWNDNEXT) gives actual sibling order.
-        // Abort on invalid/cyclic snapshots, then retry on next update.
-        H h = GetTopWindow(nullptr);
-        int visited = 0;
-        for (; h && visited < MAX; visited++) {
-            if (desktop(h)) {
-                RECT r = {};
-                if (GetWindowRect(h, &r) && r.right > r.left && r.bottom > r.top) {
-                    handles[n] = h;
-                    candidates[n++] = {{(int)r.left, (int)r.top, (int)r.right, (int)r.bottom},
-                                       true,
-                                       IsWindowVisible(h) != 0,
-                                       topmost(h),
-                                       cloak(h) != 0,
-                                       IsIconic(h) != 0};
-                }
-            }
-            H next = GetWindow(h, 2);
-            if (next == h)
-                return;
-            h = next;
-        }
-        complete = h == nullptr;
+        // The compositor takes one fresh Z-order snapshot when presenting.
     }
     bool desktopForeground(H fg) const {
         if (!fg)
@@ -127,32 +103,32 @@ struct WinDesktop {
         anchor = nullptr;
         maskCount = 0;
         maskComplete = false;
-        if (!complete)
+        if (!shell)
             return;
         // Find the highest usable desktop root in the live global Z-order. Tiny
         // placeholder WorkerWs do not qualify. No per-monitor rectangle matching.
         H h = GetTopWindow(nullptr);
         int visited = 0;
-        for (; h && visited < MAX; visited++) {
-            if (!anchor && reliable(h)) {
+        for (; h && visited < MaxVisits; visited++) {
+            const bool visible = IsWindowVisible(h) != 0;
+            if (visible && !anchor && reliable(h)) {
                 RECT r = {};
                 if (GetWindowRect(h, &r) && r.right - r.left >= 112 && r.bottom - r.top >= 112)
                     anchor = h;
-            } else if (anchor && !desktop(h) && !catWindow(h) && IsWindowVisible(h) && !IsIconic(h) &&
-                       !cloak(h)) {
+            } else if (visible && anchor && !IsIconic(h) && !desktop(h) && !catWindow(h) && !cloak(h)) {
                 RECT r = {};
                 if (!GetWindowRect(h, &r)) {
                     return;
                 }
                 if (r.right > r.left && r.bottom > r.top) {
-                    if (maskCount >= MAX)
+                    if (maskCount >= MaxMasks)
                         return;
                     maskWindows[maskCount] = h;
                     masks[maskCount++] = {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom};
                 }
             }
             H next = GetWindow(h, 2);
-            if (next == h)
+            if (next == h || (!next && !IsWindow(h)))
                 return;
             h = next;
         }
@@ -161,8 +137,8 @@ struct WinDesktop {
     void reset() {
         nextScan = 0;
         prevForeground = nullptr;
-        n = 0;
-        complete = false;
+        shell = nullptr;
+        shellPid = 0;
         anchor = nullptr;
         maskCount = 0;
         maskComplete = false;
@@ -274,40 +250,32 @@ struct WinDesktop {
         s.nextRecover = now + 1500;
         return true;
     }
-    // Find the live window immediately above the reference, skipping only our
-    // own sprites. Never insert after a topmost window (which can promote us).
     // A foreground application must never be covered even if a shell surface
     // temporarily rises into an unusual Z-order during a desktop transition.
-    static bool foregroundBelowReference(H fg, H reference, const Frame& f) {
-        if (!fg || !reference || fg == reference || !IsWindowVisible(fg) || IsIconic(fg) || cloak(fg))
-            return false;
-        RECT r = {};
-        if (!GetWindowRect(fg, &r) ||
-            !deskLayer::overlaps({(int)r.left, (int)r.top, (int)r.right, (int)r.bottom},
-                                 {f.x, f.y, f.x + f.w, f.y + f.h}))
-            return false;
-        H h = GetWindow(reference, 2);
-        for (int i = 0; h && i < MAX; i++) {
-            if (h == fg)
-                return true;
-            H next = GetWindow(h, 2);
-            if (next == h)
-                break;
-            h = next;
-        }
-        return false;
-    }
-    // A foreground change or drag can race the snapshot; do not display an
-    // unmasked foreground window while waiting for the next compositor tick.
+    // A foreground change or drag can race the snapshot. If it overlaps
+    // the tile and lies below the reference, the mask must still cover it.
     bool foregroundSafe(H ref, const Frame& f) const {
         H fg = GetForegroundWindow();
-        if (!fg || desktop(fg) || catWindow(fg) || !foregroundBelowReference(fg, ref, f))
+        if (!fg || desktop(fg) || catWindow(fg) || !IsWindowVisible(fg) || IsIconic(fg) || cloak(fg))
             return true;
         RECT r = {};
         if (!GetWindowRect(fg, &r))
             return false;
         auto q = compositor::intersect({(int)r.left, (int)r.top, (int)r.right, (int)r.bottom},
                                        {f.x, f.y, f.x + f.w, f.y + f.h});
+        if (!compositor::valid(q))
+            return true;
+        H h = GetWindow(ref, 2);
+        for (int i = 0; h && h != fg && i < MaxVisits; ++i) {
+            H next = GetWindow(h, 2);
+            if (next == h || (!next && !IsWindow(h)))
+                return false;
+            h = next;
+        }
+        if (!h)
+            return true;
+        if (h != fg)
+            return false; // incomplete traversal
         for (int i = 0; i < maskCount; i++)
             if (maskWindows[i] == fg) {
                 auto m = masks[i];
@@ -316,6 +284,7 @@ struct WinDesktop {
             }
         return false;
     }
+    // Find the live window immediately above the reference, skipping only our own sprites.
     static H preceding(H reference) {
         H h = GetWindow(reference, 3);
         for (int i = 0; h && catWindow(h) && i < 128; i++)

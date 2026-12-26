@@ -23,6 +23,9 @@ static H foreground = &shell;
 static bool failMove = false, failBitmap = false;
 static int creates = 0, uploads = 0, placements = 0;
 static unsigned liveDibs = 0;
+static Win* cycleEnd = nullptr;
+static Win* cycleTo = nullptr;
+static unsigned nextCalls = 0;
 static Win* w(H h) {
     return (Win*)h;
 }
@@ -47,6 +50,11 @@ H GetTopWindow(H) {
     return order.empty() ? nullptr : order[0];
 }
 H GetWindow(H h, U mode) {
+    if (mode == 2) {
+        ++nextCalls;
+        if (h == cycleEnd)
+            return cycleTo;
+    }
     auto i = std::find(order.begin(), order.end(), w(h));
     if (i == order.end())
         return nullptr;
@@ -287,6 +295,51 @@ int main() {
     assert(neg.shown);
     screens.clear();
     assert(liveDibs == 0);
+    // Hidden top-level windows above AND below the desktop can far exceed the
+    // mask capacity. Include shell-owned hidden placeholders in the mix.
+    std::vector<Win> hidden(3000, Win{L"WorkerW", {0, 0, 100, 100}, false});
+    order.clear();
+    for (auto& v : hidden)
+        order.push_back(&v);
+    order.insert(order.begin() + 1500, &shell);
+    order.push_back(&app);
+    foreground = &app;
+    const Frame frame = {3440, 1666, 112, 112, false};
+    auto scan = [&]() {
+        nextCalls = 0;
+        desk.refresh(2600, foreground, true);
+        desk.prepareOcclusion();
+        return desk.choose(frame);
+    };
+    assert(scan() == &shell && desk.maskCount == 1 && nextCalls == order.size());
+    assert(desk.foregroundSafe(&shell, frame));
+    app.rect.right += 8;
+    assert(!desk.foregroundSafe(&shell, frame)); // moved since the snapshot
+    assert(scan() == &shell && desk.foregroundSafe(&shell, frame));
+
+    // A full mask array may be used, but never silently drop a visible mask.
+    order = {&shell};
+    std::vector<Win> covered(WinDesktop::MaxMasks + 1, Win{L"App", {0, 0, 16, 16}});
+    for (int j = 0; j < WinDesktop::MaxMasks; j++)
+        order.push_back(&covered[j]);
+    assert(scan() == &shell && desk.maskCount == WinDesktop::MaxMasks);
+    order.push_back(&covered.back());
+    assert(!scan() && !desk.maskComplete && desk.maskCount == WinDesktop::MaxMasks);
+    covered.back().minimized = true;
+    assert(scan() == &shell && desk.maskCount == WinDesktop::MaxMasks);
+
+    // Both a self-link and a longer hidden-window loop are bounded. The next
+    // stable snapshot must recover without relying on a stale anchor.
+    order = {&shell, &hidden[0], &hidden[1]};
+    cycleEnd = cycleTo = &hidden[1];
+    assert(!scan() && nextCalls == 3);
+    cycleTo = &hidden[0];
+    assert(!scan() && nextCalls == WinDesktop::MaxVisits);
+    cycleEnd = cycleTo = nullptr;
+    assert(scan() == &shell && desk.maskCount == 0);
+    desk.reset();
+    assert(!desk.choose(frame));
+    puts("3,000 hidden HWNDs, foreground mask race, 1,024-mask limit, cycles and recovery passed.");
     for (auto p : allocated)
         delete p;
     printf("Sparse Win32 simulation: %d windows, %d uploads, %d placements. Shared-anchor dual/negative "
