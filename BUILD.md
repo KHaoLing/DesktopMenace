@@ -15,7 +15,7 @@ Run from the source directory:
 python3 build.py
 ~~~
 
-On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.7.exe`.
+On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.7.1-test1.exe`.
 
 ## Tests
 

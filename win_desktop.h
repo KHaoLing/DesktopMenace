@@ -39,7 +39,7 @@ struct Surface {
     H reference;
     u64 nextCreate, nextRecover;
     u32 error;
-    int stage, shown;
+    int stage, shown, positionOp;
     unsigned cloaked;
     int presentedX, presentedY;
     bool uploaded;
@@ -60,16 +60,22 @@ struct WinDesktop {
     int maskCount = 0;
     bool maskComplete = false;
     // Preserve last failure across tray focus changes and successful frames.
-    int lastStage = 0, lastMaskCount = 0;
+    int lastStage = 0, lastMaskCount = 0, lastPositionOp = 0;
     u32 lastError = 0;
     u64 lastFailureAt = 0;
     W lastAnchor[64] = {}, lastBlocker[64] = {};
     H zBlocker = nullptr;
+    H positionAfter = nullptr;
+    W lastPositionAfter[64] = {};
     void recordFailure(const Surface& s, u64 now) {
         if (!s.stage) return;
         lastStage = s.stage;
         lastError = s.error;
         lastMaskCount = maskCount;
+        lastPositionOp = s.stage == 3 ? s.positionOp : 0;
+        lastPositionAfter[0] = 0;
+        if (lastPositionOp == 2 && positionAfter)
+            GetClassNameW(positionAfter, lastPositionAfter, 64);
         lastFailureAt = now;
         lastAnchor[0] = lastBlocker[0] = 0;
         if (anchor) GetClassNameW(anchor, lastAnchor, 64);
@@ -122,8 +128,11 @@ struct WinDesktop {
         maskComplete = false;
         if (!shell)
             return;
-        // Prefer a real icon host over a shell-owned auxiliary WorkerW.
-        // When a stronger root appears, windows above it no longer need masks.
+        // Progman and the icon-host WorkerW are both trusted desktop roots.
+        // Select the first (highest in actual Z order) among these roots, not
+        // whichever has the icon view. Show Desktop can swap their ordering.
+        // A shell-owned auxiliary WorkerW is only a fallback. When a trusted
+        // root replaces that fallback, discard masks from above the new root.
         int rank = 0;
         bool masksValid = true;
         H h = GetTopWindow(nullptr);
@@ -133,8 +142,9 @@ struct WinDesktop {
             if (visible && reliable(h)) {
                 RECT r = {};
                 if (GetWindowRect(h, &r) && r.right - r.left >= 112 && r.bottom - r.top >= 112) {
-                    int candidate = FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr) ? 3 :
-                                    h == shell ? 2 : 1;
+                    const bool trusted = h == shell || sameClass(h, L"Progman") ||
+                                         FindWindowExW(h, nullptr, L"SHELLDLL_DefView", nullptr);
+                    int candidate = trusted ? 2 : 1;
                     if (candidate > rank) {
                         anchor = h;
                         rank = candidate;
@@ -339,6 +349,8 @@ struct WinDesktop {
     bool present(Surface& s, const Frame& f, H screen, bool active) {
         H ref = choose(f);
         zBlocker = nullptr;
+        positionAfter = nullptr;
+        s.positionOp = 0;
         s.reference = ref;
         if (!deskLayer::canPresent(false, ref != nullptr, s.win && IsWindow(s.win))) {
             hide(s);
@@ -389,6 +401,7 @@ struct WinDesktop {
         // Apps above the desktop reference stay above the cats; no region estimates.
         if (topmost(s.win)) {
             hide(s);
+            s.positionOp = 1; // remove topmost
             if (!SetWindowPos(s.win, notTopmost(), 0, 0, 0, 0,
                               NOACTIVATE | NOOWNERZORDER | NOMOVE | NOSIZE)) {
                 s.stage = 3;
@@ -424,6 +437,8 @@ struct WinDesktop {
             U flags = NOACTIVATE | NOOWNERZORDER | NOSIZE;
             if (order)
                 flags |= NOZORDER;
+            s.positionOp = order ? 3 : 2; // move only / insert in Z order
+            positionAfter = after;
             if (!SetWindowPos(s.win, after, f.x, f.y, 0, 0, flags)) {
                 s.stage = 3;
                 s.error = GetLastError();
@@ -446,12 +461,15 @@ struct WinDesktop {
             s.error = 0;
             return false;
         }
-        if (!shown && !SetWindowPos(s.win, nullptr, 0, 0, 0, 0,
-                                    NOACTIVATE | NOOWNERZORDER | NOSIZE | NOMOVE | NOZORDER | SHOW)) {
-            s.stage = 3;
-            s.error = GetLastError();
-            hide(s);
-            return false;
+        if (!shown) {
+            s.positionOp = 4; // show without changing Z order
+            if (!SetWindowPos(s.win, nullptr, 0, 0, 0, 0,
+                              NOACTIVATE | NOOWNERZORDER | NOSIZE | NOMOVE | NOZORDER | SHOW)) {
+                s.stage = 3;
+                s.error = GetLastError();
+                hide(s);
+                return false;
+            }
         }
         if (!IsWindowVisible(s.win) || !reliable(ref) || !directlyAbove(s.win, ref, &zBlocker)) {
             hide(s);
