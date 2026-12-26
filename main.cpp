@@ -616,6 +616,7 @@ static bool makeCat(int j) {
     c.x = start.x;
     c.y = start.y;
     updateDisplaySize(c);
+    c.started = now; // IDLE is also the zero-initialized state.
     state(c, IDLE, 1500 + rnd(1200));
     c.nextSocial = now + 3000 + rnd(4000);
     if (desktopAway)

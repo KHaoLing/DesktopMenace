@@ -3,7 +3,19 @@
 #include <cassert>
 #include <cstdio>
 #include "main.cpp"
+static i64 renderTicks;
 extern "C" {
+u64 GetTickCount64() {
+    return now;
+}
+B QueryPerformanceFrequency(i64* rate) {
+    *rate = 10000000;
+    return 1;
+}
+B QueryPerformanceCounter(i64* ticks) {
+    *ticks = renderTicks;
+    return 1;
+}
 B SetCursorPos(I, I) {
     assert(false && "Unexpected cursor mutation");
     return 0;
@@ -241,6 +253,34 @@ int main() {
     now += 75;
     updateDisplaySize(cat);
     assert(actualSize(cat) == 168 && CAT_GAP > S);
+    // Newly added cats start their first idle animation at their own creation
+    // time, even on a PC that has been up for weeks. Drive the actual draw
+    // budget and cached frame across the former signed QPC multiply boundary.
+    screens = {};
+    screens.add({0, 0, 2560, 1440}, {0, 0, 2560, 1440});
+    monitorDpi[0] = 96;
+    count = 0;
+    updateSizes();
+    desktopAway = false;
+    now = 42ull * 86400 * 1000;
+    microclock.init();
+    renderTicks = 9223372036840;
+    now += renderTicks / 10000;
+    assert(makeCat(0) && cat.started == now);
+    count = 1;
+    draw(cat);
+    assert(cat.poseValid && cat.frame == 0 && cat.rasterSize == 112);
+    const u64 firstRender = cat.lastLiveRender;
+    const u32 revision = cat.pixelRevision;
+    renderTicks += 160000;
+    now += 16;
+    draw(cat);
+    assert(cat.lastLiveRender == firstRender + 16000 && cat.pixelRevision == revision + 1);
+    renderTicks += 160000;
+    now += 16;
+    draw(cat);
+    assert(cat.lastLiveRender == firstRender + 32000 && cat.frame == 2);
+    puts("Long computer uptime, new cat animation and real frame timing across the QPC boundary passed.");
     puts("Actual behavior: short/repeated focus switches, preserved grooming and hiss, staggered sleep for "
          "8 cats, wake only sleepers, chase handoff, swipe cancellation, background walking/social "
          "behavior, 1000 random schedules passed.");
