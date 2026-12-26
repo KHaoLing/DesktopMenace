@@ -1264,6 +1264,8 @@ static void tick() {
 static H makeTrayIcon() {
     static unsigned char color[32 * 32 * 4], mask[32 * 4];
     static u32 decoded[112 * 112];
+    for (auto& byte : mask)
+        byte = 0;
     liveRig.render(decoded, 0, live::Sit, 0, 2, 56, 45, false);
     for (int y = 0; y < 32; y++)
         for (int x = 0; x < 32; x++) {
@@ -1274,11 +1276,12 @@ static H makeTrayIcon() {
                     for (int c = 0; c < 4; c++)
                         sum[c] += (p >> (c * 8)) & 255;
                 }
-            int pos = ((31 - y) * 32 + x) * 4;
+            // CreateIcon takes top-down DDB scanlines, not bottom-up DIB rows.
+            int pos = (y * 32 + x) * 4;
             for (int c = 0; c < 4; c++)
                 color[pos + c] = (unsigned char)((sum[c] + 4) / 9);
             if (color[pos + 3] < 32)
-                mask[(31 - y) * 4 + x / 8] |= 0x80 >> (x % 8);
+                mask[y * 4 + x / 8] |= 0x80 >> (x % 8);
         }
     return CreateIcon(inst, 32, 32, 1, 32, mask, color);
 }
@@ -1448,7 +1451,7 @@ static void action(int cmd) {
             mischief = (cmd - 30) * 30;
         else if (cmd >= 40 && cmd <= 42)
             speedMode = cmd - 40;
-        else if (cmd >= 60 && cmd <= 63) {
+        else if (cmd >= 60 && cmd <= 61) {
             sizePreset = cmd - 60;
             updateSizes();
             repairScreens();
@@ -1477,10 +1480,8 @@ static void popup() {
     for (int i = 0; i < live::CoatCount; ++i)
         menuItem(skins, 20 + i, names[i], firstKind == i);
     AppendMenuW(m, 0x10, (WP)skins, L"猫咪花色");
-    menuItem(sizeMenu, 60, L"小巧 (75%)", sizePreset == 0);
+    menuItem(sizeMenu, 60, L"迷你 (75%)", sizePreset == 0);
     menuItem(sizeMenu, 61, L"标准 (100%)", sizePreset == 1);
-    menuItem(sizeMenu, 62, L"大只 (125%)", sizePreset == 2);
-    menuItem(sizeMenu, 63, L"超大 (150%)", sizePreset == 3);
     AppendMenuW(m, 0x10, (WP)sizeMenu, L"猫咪尺寸");
     sep(m);
     menuItem(m, 4, L"追逐鼠标", follow);
@@ -1610,7 +1611,7 @@ extern "C" void start() {
     social = settings.read(L"social", 1) != 0;
     mischief = clamp(settings.read(L"mischief", 30), 0, 90);
     speedMode = clamp(settings.read(L"speed", 1), 0, 2);
-    sizePreset = clamp(settings.read(L"size", 1), 0, 3);
+    sizePreset = sizing::normalizePreset(settings.read(L"size", 1));
     H shcore = LoadLibraryW(L"shcore.dll");
     if (shcore)
         monitorDpiFn = (MonitorDpiFn)GetProcAddress(shcore, "GetDpiForMonitor");

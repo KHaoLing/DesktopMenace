@@ -9,8 +9,12 @@ inline int min(int a, int b) {
 inline int max(int a, int b) {
     return a > b ? a : b;
 }
+// Legacy 125%/150% and invalid values migrate to Standard.
+inline int normalizePreset(int preset) {
+    return preset == 0 ? 0 : 1;
+}
 inline int percent(int preset) {
-    return preset == 0 ? 75 : preset == 2 ? 125 : preset == 3 ? 150 : 100;
+    return normalizePreset(preset) == 0 ? 75 : 100;
 }
 inline int pixels(unsigned dpi, int preset, int limit = Max) {
     if (dpi < 48 || dpi > 768)
