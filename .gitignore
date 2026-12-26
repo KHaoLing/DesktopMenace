@@ -1,0 +1,7 @@
+*.obj
+*.lib
+*.def
+*.exe
+*.ini
+*.raw
+__pycache__/

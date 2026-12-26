@@ -1,0 +1,17 @@
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "size_policy.h"
+#include "screens.h"
+#include "desktop_layer.h"
+#include "screen_compositor.h"
+#include "live_rig.h"
+static live::Rig rig;
+static unsigned px[224*224];
+int main(){using namespace sizing;assert(sizing::pixels(96,1)==112&&sizing::pixels(144,1)==168&&sizing::pixels(192,1)==224&&sizing::pixels(240,1)==280);assert(sizing::pixels(96,0)==84&&sizing::pixels(96,2)==140&&sizing::pixels(96,3)==168&&sizing::pixels(384,3)==336);assert(sizing::pixels(0,1)==112&&fit(800,600)<224);
+ for(int size:{84,112,168,224,280,336}){int reserved=336;assert(offsetX(reserved,size)>=0&&offsetX(reserved,size)+size<=reserved&&offsetY(reserved,size)>=0&&offsetY(reserved,size)+size<=reserved);}
+ ScreenLayout layout;layout.add({0,0,1920,1040},{0,0,1920,1080});layout.add({1920,0,4480,1400},{1920,0,4480,1440});layout.scale=2;CAT_GAP=228;layout.build();assert(layout.segment({1500,400},{2100,400}));assert(!freePosition({200,0},(Pos[]){{0,0}},1,-1));assert(freePosition({228,0},(Pos[]){{0,0}},1,-1));
+ int frames=0;for(int k=0;k<3;k++)for(int m=0;m<=live::Sit;m++)for(int i=0;i<16;i++){auto p=live::makePose(m,4,i+.2f,.5f,.2f);rig.renderPose(px,k,p,i+.2f,96,60,true,224);for(auto v:px){unsigned a=v>>24;assert((v&255)<=a&&((v>>8)&255)<=a&&((v>>16)&255)<=a);}frames++;}
+ // Resampling is premultiplied-alpha safe and clips correctly across screens.
+ using namespace compositor;for(int sz:{84,112,168,224,280,336}){Tile t={{-sz/2,0,sz-sz/2,sz},px,1,0,224};Rect l={-sz/2,0,0,sz},r={0,0,sz-sz/2,sz};std::vector<unsigned> full(sz*sz),a((l.r-l.l)*sz),b((r.r-r.l)*sz);compose(full.data(),sz,t.r,&t,1,nullptr,0);compose(a.data(),l.r-l.l,l,&t,1,nullptr,0);compose(b.data(),r.r-r.l,r,&t,1,nullptr,0);for(int y=0;y<sz;y++)for(int x=0;x<sz;x++){auto v=full[y*sz+x];assert(v==(x<sz/2?a[y*(sz/2)+x]:b[y*(sz-sz/2)+x-sz/2]));unsigned alpha=v>>24;assert((v&255)<=alpha&&((v>>8)&255)<=alpha&&((v>>16)&255)<=alpha);}}
+ printf("%d high-resolution poses; DPI presets, bounded reservation, scaled collision and split resampling passed.\n",frames);}
