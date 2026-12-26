@@ -8,18 +8,31 @@
 #include <cassert>
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
 struct Win {
     const W* cls;
     RECT rect;
     bool shown = true, minimized = false, top = false, alive = true;
     D cloaked = 0, pid = 1;
+    Win* parent = nullptr;
+    unsigned opaque = 0;
 };
 static std::vector<Win*> order;
+static std::vector<Win*> children;
 static std::vector<Win*> allocated;
 static Win shell = {L"Progman", {0, 0, 2560, 1440}},
            app = {L"Application", {100, 100, 1800, 1350}, true, false, false, true, 0, 2},
            task = {L"Shell_TrayWnd", {0, 1400, 2560, 1440}, true, false, true};
-static H foreground = &shell;
+static H foreground = &shell, switchTo = nullptr;
+static bool failChild = false;
+static Win view = {L"SHELLDLL_DefView", {0, 0, 3840, 1080}};
+static H dpiContext = &app;
+static H hostContext(H) { return &shell; }
+static H setContext(H next) {
+    H old = dpiContext;
+    dpiContext = next;
+    return old;
+}
 static bool failMove = false, failBitmap = false, failShow = false;
 static H failHide = nullptr;
 static Win* pinnedGap = nullptr;
@@ -33,29 +46,60 @@ static Win* w(H h) {
     return (Win*)h;
 }
 static void remove(H h) {
-    order.erase(std::remove(order.begin(), order.end(), w(h)), order.end());
+    auto& list = w(h)->parent ? children : order;
+    list.erase(std::remove(list.begin(), list.end(), w(h)), list.end());
 }
 static void firstNormal(Win* a) {
     auto i = std::find_if(order.begin(), order.end(), [](Win* b) { return !b->top; });
     order.insert(i, a);
 }
 extern "C" {
+D GetCurrentProcessId() { return 3; }
+H GetModuleHandleW(const W*) { return &app; }
+void* GetProcAddress(H, const char* name) {
+    if (!std::strcmp(name, "GetWindowDpiAwarenessContext")) return (void*)hostContext;
+    if (!std::strcmp(name, "SetThreadDpiAwarenessContext")) return (void*)setContext;
+    return nullptr;
+}
 H GetShellWindow() {
     return shell.alive ? &shell : nullptr;
 }
 H FindWindowW(const W*, const W*) {
     return GetShellWindow();
 }
-H FindWindowExW(H parent, H, const W* cls, const W*) {
+H FindWindowExW(H parent, H after, const W* cls, const W*) {
+    if (!parent && std::wcscmp(cls, L"WorkerW") == 0) {
+        for (auto a : order) {
+            if (after) {
+                if (a == after) after = nullptr;
+            } else if (!std::wcscmp(a->cls, cls)) return a;
+        }
+        return nullptr;
+    }
+    if (parent && parent == view.parent && view.alive && !std::wcscmp(cls, view.cls))
+        return &view;
     return parent == iconHost && std::wcscmp(cls, L"SHELLDLL_DefView") == 0 ? iconHost : nullptr;
 }
 H GetForegroundWindow() {
-    return foreground;
+    H current = foreground;
+    if (switchTo) {
+        foreground = switchTo;
+        switchTo = nullptr;
+    }
+    return current;
 }
 H GetTopWindow(H) {
     return order.empty() ? nullptr : order[0];
 }
 H GetWindow(H h, U mode) {
+    if (w(h)->parent) {
+        assert(mode == 2);
+        auto it = std::find(children.begin(), children.end(), w(h));
+        if (it != children.end())
+            for (++it; it != children.end(); ++it)
+                if ((*it)->parent == w(h)->parent) return *it;
+        return nullptr;
+    }
     if (mode == 2) {
         ++nextCalls;
         if (h == cycleEnd)
@@ -74,12 +118,13 @@ B IsWindow(H h) {
     return h && w(h)->alive;
 }
 B IsWindowVisible(H h) {
-    return IsWindow(h) && w(h)->shown;
+    return IsWindow(h) && w(h)->shown && (!w(h)->parent || IsWindowVisible(w(h)->parent));
 }
 B IsIconic(H h) {
     return IsWindow(h) && w(h)->minimized;
 }
 long long GetWindowLongPtrW(H h, I i) {
+    if (i == -16) return w(h)->shown ? 0x10000000 : 0;
     return i == -20 && h && w(h)->top ? 8 : 0;
 }
 I GetClassNameW(H h, W* out, I n) {
@@ -99,8 +144,20 @@ B GetWindowRect(H h, RECT* r) {
     *r = w(h)->rect;
     return 1;
 }
-H GetAncestor(H h, U) {
-    return h;
+H GetAncestor(H h, U flag) {
+    if (!h) return nullptr;
+    if (flag == 1) return w(h)->parent;
+    return w(h)->parent ? w(h)->parent : h;
+}
+B GetClientRect(H h, RECT* r) {
+    auto box = w(h)->rect;
+    *r = {0, 0, box.right - box.left, box.bottom - box.top};
+    return IsWindow(h);
+}
+B ScreenToClient(H h, POINT* p) {
+    p->x -= w(h)->rect.left;
+    p->y -= w(h)->rect.top;
+    return IsWindow(h);
 }
 H WindowFromPoint(POINT) {
     return foreground;
@@ -110,22 +167,34 @@ HR DwmGetWindowAttribute(H h, D, void* out, D) {
     return 0;
 }
 H CreateWindowExW(D ex, const W* cls, const W*, D style, I x, I y, I ww, I hh, H parent, H, H, void*) {
-    assert(!parent);
-    assert(style == 0x80000000u);
     assert(!(ex & 8));
-    assert((ex & 0x080800a0) == 0x080800a0);
+    if (parent) {
+        assert((style & 0xc0000000u) == 0x40000000u);
+        assert((ex & 0x08080024) == 0x08080024);
+        assert(parent == view.parent && dpiContext == &shell);
+        if (failChild) return nullptr;
+    } else {
+        assert(style == 0x80000000u && (ex & 0x080800a0) == 0x080800a0);
+        assert(dpiContext == &app);
+    }
     auto a = new Win{cls, {x, y, x + ww, y + hh}, false, false, false, true, 0, 3};
     allocated.push_back(a);
-    firstNormal(a);
+    a->parent = w(parent);
+    if (parent)
+        children.push_back(a); // Explorer's DefView initially covers the child
+    else
+        firstNormal(a);
     creates++;
     return a;
 }
 B DestroyWindow(H h) {
+    assert(w(h)->pid == 3);
     remove(h);
     w(h)->alive = false;
     return 1;
 }
 B ShowWindow(H h, I cmd) {
+    assert(w(h)->pid == 3);
     if (cmd == 0 && h == failHide)
         return 0;
     w(h)->shown = cmd != 0;
@@ -133,17 +202,33 @@ B ShowWindow(H h, I cmd) {
         w(h)->minimized = false;
     return 1;
 }
-B UpdateLayeredWindow(H h, H, const POINT* p, const SIZE* s, H, const POINT*, D, const BLEND*, D) {
+struct FakeDC {
+    unsigned* pixels = nullptr;
+    L stride = 0;
+};
+static L dibWidth = 0;
+B UpdateLayeredWindow(H h, H, const POINT* p, const SIZE* s, H dc, const POINT*, D, const BLEND*, D) {
     if (failBitmap)
         return 0;
-    w(h)->rect = {p->x, p->y, p->x + s->cx, p->y + s->cy};
+    auto a = w(h);
+    assert(a->pid == 3 && (p == nullptr) == (a->parent != nullptr));
+    if (p) a->rect = {p->x, p->y, p->x + s->cx, p->y + s->cy};
+    else {
+        a->rect.right = a->rect.left + s->cx;
+        a->rect.bottom = a->rect.top + s->cy;
+    }
+    auto& src = *(FakeDC*)dc;
+    a->opaque = 0;
+    for (int y = 0; y < s->cy; ++y)
+        for (int x = 0; x < s->cx; ++x)
+            a->opaque += (src.pixels[y * src.stride + x] >> 24) != 0;
     uploads++;
     return 1;
 }
 B SetWindowPos(H h, H after, I x, I y, I, I, U flags) {
     if (failMove || (failShow && (flags & platform::SHOW)))
         return 0;
-    assert(flags & platform::NOACTIVATE);
+    assert(w(h)->pid == 3 && (flags & platform::NOACTIVATE));
     auto a = w(h);
     if (!(flags & platform::NOMOVE)) {
         auto r = a->rect;
@@ -151,7 +236,10 @@ B SetWindowPos(H h, H after, I x, I y, I, I, U flags) {
     }
     if (!(flags & platform::NOZORDER)) {
         remove(h);
-        if (!after || after == platform::notTopmost()) {
+        if (a->parent) {
+            assert(!after);
+            children.insert(children.begin(), a);
+        } else if (!after || after == platform::notTopmost()) {
             a->top = false;
             firstNormal(a);
         } else {
@@ -172,15 +260,18 @@ D GetLastError() {
     return 123;
 }
 H CreateCompatibleDC(H) {
-    return new int(0);
+    return new FakeDC;
 }
 H CreateDIBSection(H, const BMI* b, U, void** p, H, D) {
     auto a = new unsigned[(size_t)b->width * (-b->height)]();
     *p = a;
+    dibWidth = b->width;
     liveDibs++;
     return a;
 }
-H SelectObject(H, H) {
+H SelectObject(H dc, H bmp) {
+    if (bmp != (H)1)
+        *(FakeDC*)dc = {(unsigned*)bmp, dibWidth};
     return (H)1;
 }
 B DeleteObject(H p) {
@@ -189,7 +280,7 @@ B DeleteObject(H p) {
     return 1;
 }
 B DeleteDC(H p) {
-    delete (int*)p;
+    delete (FakeDC*)p;
     return 1;
 }
 }
@@ -445,6 +536,19 @@ int main() {
     tick(3132, false, 1);
     assert(sd.shown && desk.anchor == &shell && desk.maskCount == 1);
     assert(sd.pixels[0] == 0 && sd.pixels[70] == p[0]);
+    // A popup-only shell must never reuse an old, transparent upload after
+    // foreground changes in the middle of an attempted unmasked frame.
+    secondary.rect = {0, 0, 1920, 1080};
+    tick(3133, false, 1);
+    assert(sd.shown && w(sd.win)->opaque == 0);
+    foreground = &shell;
+    switchTo = &secondary;
+    tick(3134, true, 1);
+    assert(!sd.shown && sd.stage == 8 && w(sd.win)->opaque == 0);
+    int beforeRetry = uploads;
+    foreground = &shell;
+    tick(3135, true, 1);
+    assert(sd.shown && uploads == beforeRetry + 1 && w(sd.win)->opaque == 112 * 112);
     secondary.rect = {1920, 0, 3840, 1080};
     foreground = &shell;
     pinnedGap = nullptr;
