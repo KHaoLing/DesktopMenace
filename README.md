@@ -40,14 +40,10 @@
 
 所有功能都可以免费使用。如果猫咪让你在切回桌面时笑了一下，欢迎点一颗 ⭐，也可以请作者喝杯咖啡。
 
-<details>
-<summary>☕ 展开微信打赏码</summary>
-
 <p align="center">
-  <img src="docs/wechat-support.webp" width="310" alt="作者的微信支付收款码">
+  <img src="docs/wechat-support.webp" width="340" alt="小黑猫和橘猫陪你给猫加餐 · 微信支付打赏码">
   <br>自愿打赏，金额随意。谢谢你喜欢这几只猫！
 </p>
-</details>
 
 ## 项目资料
 
