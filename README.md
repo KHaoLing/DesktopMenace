@@ -4,7 +4,7 @@
 
 让桌面热闹一点。猫咪会追着鼠标跑、互相打闹、舔毛、伸懒腰，也会在你忙碌时各自睡去。
 
-[![下载最新版](https://img.shields.io/badge/下载-v1.7-222222?style=flat-square)](https://github.com/KHaoLing/DesktopMenace/releases/latest)
+[![下载最新版](https://img.shields.io/badge/下载-v1.8-222222?style=flat-square)](https://github.com/KHaoLing/DesktopMenace/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square)
 ![x64](https://img.shields.io/badge/架构-x64-555555?style=flat-square)
 
@@ -12,15 +12,17 @@
 
 ## 下载与使用
 
-**[下载 Desktop Menace v1.7](https://github.com/KHaoLing/DesktopMenace/releases/latest)**
+**[下载 Desktop Menace v1.8](https://github.com/KHaoLing/DesktopMenace/releases/latest)**
 
-Windows 10 / 11（64 位） · 约 132 KiB · 免安装 · 无需联网
+Windows 10 / 11（64 位） · 约 237 KiB · 免安装 · 无需联网
 
-1. 下载 `DesktopMenace-v1.7.exe`，放到常用文件夹。
+1. 下载 `DesktopMenace-v1.8.exe`，或解压同名 ZIP，把 EXE 放到常用文件夹。
 2. 双击运行，返回桌面，即可看到猫咪。
 3. 点击任务栏右下角的猫咪图标，调整数量、花色、尺寸和性格。
 
 托盘菜单也提供暂停、开机自启动及退出功能。首次运行默认开启登录后启动，可随时关闭。
+
+**从旧版升级**　先关闭旧版自启动并退出，把新版放在原目录。首次启动会读取旧 INI。确认重启后偏好仍保留，就可以删除旧 INI。如需开机启动，请在新版托盘菜单重新开启。
 
 ## 认识你的猫咪
 

@@ -15,7 +15,7 @@ Run from the source directory:
 python3 build.py
 ~~~
 
-On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.7.1-test4.exe`.
+On Windows, use `python build.py` if the launcher is named `python`. The script creates the Windows import libraries and writes `../DesktopMenace-v1.8.exe`.
 
 The build packs the pre-sized images in `app.ico` into a Win32 icon group
 (resource 101). No external resource compiler or loose runtime assets are needed.
@@ -36,7 +36,7 @@ Coverage includes coat rendering, poses, gaze, movement, collision, sleep and wa
 
 ## Continuous integration
 
-GitHub Actions runs the native regression suite and cross-compiles the Windows x64 executable on pull requests and pushes to main. Workflow artifacts contain the executable and checksum. Stable downloads are available from [GitHub Releases](https://github.com/KHaoLing/DesktopMenace/releases).
+GitHub Actions runs the native regression suite and cross-compiles the Windows x64 executable on pull requests and pushes to main. Workflow artifacts include the executable, a ZIP containing the same executable and checksums for both. Stable downloads are available from [GitHub Releases](https://github.com/KHaoLing/DesktopMenace/releases).
 
 ## Windows integration checklist
 
@@ -69,7 +69,7 @@ interactive Explorer session is reported as a skip, not desktop evidence.
 To repeat on an idle, unlocked Windows test desktop with 64-bit Python and Tk:
 
 ~~~powershell
-python tools/check_win_d.py ..\DesktopMenace-v1.7.1-test4.exe --interactive
+python tools/check_win_d.py ..\DesktopMenace-v1.8.exe --interactive
 ~~~
 
 Use one display with the default desktop and no other Desktop Menace instance.
