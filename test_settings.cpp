@@ -2,119 +2,129 @@
 #include "win_settings.h"
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <map>
 #include <string>
 
 using Text = std::wstring;
-static const Text exe = L"C:\\Apps\\桌面猫\\Desktop Menace.exe";
+using platform::Preferences;
+using platform::Settings;
 static const Text portable = L"C:\\Apps\\桌面猫\\DesktopMenace.ini";
 static const Text profile = L"C:\\Users\\小张\\AppData\\Local";
-static const Text localDir = profile + L"\\DesktopMenace";
-static const Text local = localDir + L"\\DesktopMenace.ini";
-static Text location = exe;
-static bool writable = true, profileReady = true, localWritable = true, directoryExists = false;
-static int failAt = 0, portableWrites = 0, localWrites = 0, openHandles = 0;
-static std::map<Text, std::map<Text, unsigned>> files;
-
+static const Text local = profile + L"\\DesktopMenace\\DesktopMenace.ini";
+static Text exe = L"C:\\Apps\\桌面猫\\Desktop Menace.exe";
+static bool profileReady = true, exists = false, denyRead = false, denyWrite = false;
+static int handles = 0, probes = 0, writes = 0;
+static D type = 3, bytes = sizeof(Preferences);
+static Preferences saved;
+static std::map<Text, std::map<Text, int>> files;
+static std::map<Text, u32> times;
 extern "C" {
 D GetModuleFileNameW(H, W* out, D cap) {
-    std::wcsncpy(out, location.c_str(), cap);
-    return location.size() < cap ? location.size() : cap;
+    std::wcsncpy(out, exe.c_str(), cap);
+    return exe.size() < cap ? exe.size() : cap;
 }
-H CreateFileW(const W* path, D, D, void*, D mode, D, H) {
-    assert(path == portable && mode == 4);
-    if (!writable)
-        return (H)(LP)-1;
-    openHandles++;
-    return (H)1;
-}
-B CloseHandle(H h) {
-    assert(h == (H)1 && openHandles == 1);
-    --openHandles;
-    return 1;
-}
-HR SHGetFolderPathW(H, I type, H, D, W* out) {
-    assert(type == 0x1c);
+HR SHGetFolderPathW(H, I kind, H, D, W* out) {
+    assert(kind == 0x1c);
     if (!profileReady)
         return -1;
     std::wcscpy(out, profile.c_str());
     return 0;
 }
-B CreateDirectoryW(const W* path, void*) {
-    assert(path == localDir);
-    if (!localWritable || directoryExists)
+B GetFileAttributesExW(const W* path, I level, FileAttributes* attrs) {
+    assert(level == 0 && (path == portable || path == local));
+    ++probes;
+    if (!files.count(path))
         return 0;
-    directoryExists = true;
+    attrs->writeLow = times[path];
     return 1;
-}
-D GetLastError() {
-    return directoryExists ? 183 : 5;
 }
 U GetPrivateProfileIntW(const W* section, const W* key, I def, const W* path) {
-    assert(Text(section) == L"cat" && (path == portable || path == local));
-    auto& values = files[path];
+    assert(Text(section) == L"cat" && files.count(path));
+    const auto& values = files.at(path);
     return values.count(key) ? values.at(key) : def;
 }
-B WritePrivateProfileStringW(const W* section, const W* key, const W* value, const W* path) {
-    assert(Text(section) == L"cat");
-    if (path == portable) {
-        if (++portableWrites == failAt || !writable)
-            return 0;
-    } else {
-        assert(path == local && directoryExists);
-        ++localWrites;
-        if (!localWritable)
-            return 0;
-    }
-    files[path][key] = std::stoul(value);
-    return 1;
+L RegOpenKeyExW(H root, const W* key, D, D access, H* out) {
+    assert(root == currentUser() && Text(key) == L"Software\\DesktopMenace" && access == 1);
+    if (denyRead)
+        return 5;
+    *out = &saved;
+    ++handles;
+    return 0;
+}
+L RegCreateKeyExW(H root, const W* key, D, W*, D, D access, void*, H* out, D*) {
+    assert(access == 2 && root == currentUser() && Text(key) == appKey);
+    *out = &saved;
+    ++handles;
+    return 0;
+}
+L RegQueryValueExW(H key, const W* name, D*, D* t, unsigned char* buf, D* len) {
+    assert(key == &saved && Text(name) == L"PreferencesV1");
+    if (!exists)
+        return 2;
+    if (*len < bytes)
+        return 234;
+    *t = type;
+    *len = bytes;
+    std::memcpy(buf, &saved, bytes);
+    return 0;
+}
+L RegSetValueExW(H key, const W* name, D, D t, const unsigned char* buf, D len) {
+    assert(key == &saved && Text(name) == L"PreferencesV1" && t == 3 && len == sizeof(saved));
+    if (denyWrite)
+        return 5;
+    ++writes;
+    exists = true;
+    std::memcpy(&saved, buf, len);
+    return 0;
+}
+L RegCloseKey(H key) {
+    assert(key == &saved && handles == 1);
+    --handles;
+    return 0;
 }
 }
 
 int main() {
-    using platform::Settings;
-    const Settings::Entry values[] = {{L"count", 8}, {L"kind", 0}, {L"mischief", 90}};
-    Settings portableCopy;
-    portableCopy.open();
-    assert(!openHandles && portableCopy.read(L"count", 1) == 1);
-    assert(portableCopy.save(values));
-    assert(files[portable][L"count"] == 8 && portableWrites == 3 && !directoryExists);
-    // A pre-existing read-only INI seeds the first per-user save.
-    writable = false;
-    Settings readOnly;
-    readOnly.open();
-    assert(readOnly.read(L"count", 1) == 8 && directoryExists);
-    const Settings::Entry changed[] = {{L"count", 2}, {L"kind", 5}, {L"mischief", 30}};
-    assert(readOnly.save(changed) && localWrites == 3 && portableWrites == 3);
-    Settings restarted;
-    restarted.open();
-    assert(restarted.read(L"count", 1) == 2 && restarted.read(L"kind", 0) == 5);
-    // A writable portable installation stays independent of the fallback.
-    writable = true;
-    Settings other;
-    other.open();
-    assert(other.read(L"count", 1) == 8);
-    failAt = portableWrites + 2;
-    assert(other.save(values));
-    assert(localWrites == 6 && files[local][L"count"] == 8 && files[local][L"mischief"] == 90);
-    assert(other.save(changed) && portableWrites == failAt && localWrites == 9);
-    // A truncated module name must never produce a write to the wrong file.
-    location.assign(1300, L'x');
-    Settings longPath;
-    longPath.open();
-    assert(!*longPath.portable && longPath.read(L"count", 1) == 2);
-    localWritable = false;
-    assert(!longPath.save(values));
-    directoryExists = false;
-    Settings denied;
-    denied.open();
-    assert(!denied.save(values));
+    Settings settings;
+    auto p = settings.load();
+    assert(p.count == 1 && p.kind == 0 && p.follow && p.social && p.mischief == 30 && p.speed == 1 && p.size == 1);
+    assert(files.empty() && !writes);
+    files[portable] = {{L"count", 8}, {L"kind", 4}, {L"follow", 0}, {L"social", 0},
+                       {L"speed", 2}, {L"size", 0}, {L"mischief", 90}};
+    times[portable] = 20;
+    assert(settings.load().count == 8);
+    files[local] = {{L"count", 2}};
+    times[local] = 10;
+    assert(settings.load().count == 8);
+    times[local] = 30;
+    p = settings.load();
+    assert(p.count == 2 && p.kind == 4 && settings.save(p) && writes == 1);
+    files[portable][L"count"] = 5;
+    files.erase(local);
+    probes = 0;
+    auto q = Settings{}.load();
+    assert(!probes && q.count == 2 && q.kind == 4 && !q.follow && !q.social && q.speed == 2 &&
+           q.mischief == 90 && q.size == 0);
+    denyWrite = true;
+    assert(!settings.save({}) && writes == 1 && settings.load().count == 2);
+    denyWrite = false;
+    denyRead = true;
+    assert(settings.load().count == 5 && !settings.save({}) && writes == 1);
+    denyRead = false;
+    type = 1;
+    assert(Settings{}.load().count == 5);
+    type = 3;
+    bytes = 4;
+    assert(Settings{}.load().count == 5);
+    bytes = 80;
+    assert(Settings{}.load().count == 5);
+    exists = false;
+    files[local] = {{L"count", 7}};
+    exe.assign(1500, L'x');
+    assert(Settings{}.load().count == 7);
     profileReady = false;
-    Settings unavailable;
-    unavailable.open();
-    assert(!unavailable.save(values) && unavailable.read(L"count", 1) == 1);
-    assert(!openHandles);
-    puts("Portable INI, user fallback on restart, partial write retry, Unicode, long path and failure "
-         "passed.");
+    assert(Settings{}.load().count == 1 && !handles);
+    puts("User registry, legacy migration, restart, Unicode, bad data and access failures passed.");
 }

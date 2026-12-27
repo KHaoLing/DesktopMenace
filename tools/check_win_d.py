@@ -12,6 +12,7 @@ import ctypes.wintypes as w
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -270,9 +271,11 @@ def click_desktop():
 
 
 @contextmanager
-def prevent_autostart():
+def test_account():
     # Pre-seed the app's first-launch marker only when absent. Never touch Run.
     root, path, name = winreg.HKEY_CURRENT_USER, r'Software\DesktopMenace', 'StartupInitialized'
+    if (Path(os.environ['LOCALAPPDATA']) / 'DesktopMenace' / 'DesktopMenace.ini').exists():
+        sys.exit("Use a test account without legacy preferences.")
     new_key = new_value = False
     try:
         key = winreg.OpenKey(root, path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
@@ -281,13 +284,23 @@ def prevent_autostart():
         new_key = True
     with key:
         try:
+            winreg.QueryValueEx(key, 'PreferencesV1')
+        except FileNotFoundError:
+            pass
+        else:
+            sys.exit("Use a test account without saved Desktop Menace preferences.")
+        try:
             winreg.QueryValueEx(key, name)
         except FileNotFoundError:
             winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 1)
             new_value = True
         try:
-            yield
+            yield key
         finally:
+            try:
+                winreg.DeleteValue(key, 'PreferencesV1')
+            except FileNotFoundError:
+                pass
             if new_value and winreg.QueryValueEx(key, name) == (1, winreg.REG_DWORD):
                 winreg.DeleteValue(key, name)
             if new_key and winreg.QueryInfoKey(key)[:2] == (0, 0):
@@ -297,8 +310,6 @@ def prevent_autostart():
 def run(folder):
     global cover, cover_hwnd, app
     exe = shutil.copy2(args.exe, folder)
-    (Path(folder) / 'DesktopMenace.ini').write_text(
-        f'[cat]\nkind=2\ncount={count}\nfollow=0\nspeed=0\nmischief=0\n')
     cover = tk.Tk()
     cover.title('Win+D test cover')
     cover.configure(background='#13579b')
@@ -355,6 +366,24 @@ def run(folder):
         cover.destroy()
 
 
+def check_icon(exe):
+    extract = c.WinDLL('shell32').ExtractIconExW
+    extract.argtypes = [w.LPCWSTR, I, c.POINTER(H), c.POINTER(H), w.UINT]
+    extract.restype = w.UINT
+    u.DestroyIcon.argtypes = [H]
+    large, small = H(), H()
+    try:
+        if (extract(str(exe.resolve()), 0, c.byref(large), c.byref(small), 1) != 1
+                or not large or not small):
+            raise RuntimeError("Windows could not extract both application icon sizes")
+    finally:
+        for handle in (large, small):
+            if handle:
+                u.DestroyIcon(handle)
+    print("PASS Windows shell icon extraction", flush=True)
+
+
+check_icon(args.exe)
 shell_pid = pid(u.GetShellWindow())
 if not shell_pid or not u.FindWindowW("Shell_TrayWnd", None):
     skip("No Explorer shell or taskbar in this session.")
@@ -371,7 +400,21 @@ if u.FindWindowW("DM.Control", None):
 import tkinter as tk
 u.SetThreadDpiAwarenessContext(H(-4))
 print("Windows build", sys.getwindowsversion().build, flush=True)
-with tempfile.TemporaryDirectory() as tmp, prevent_autostart():
+with tempfile.TemporaryDirectory() as tmp, test_account() as key:
+    ini = Path(tmp) / 'DesktopMenace.ini'
+    legacy = b'[cat]\r\nkind=2\r\ncount=1\r\nfollow=0\r\nspeed=0\r\nmischief=0\r\n'
+    ini.write_bytes(legacy)
     for count in (1, 8):
+        expected = struct.pack('<7i', count, 2, 0, 1, 0, 0, 1)
+        if count == 8:
+            # Only change count in the migrated record, then relaunch without an INI.
+            ini.unlink()
+            winreg.SetValueEx(key, 'PreferencesV1', 0, winreg.REG_BINARY, expected)
         run(tmp)
-print("PASS Win+D desktop integration")
+        if winreg.QueryValueEx(key, 'PreferencesV1') != (expected, winreg.REG_BINARY):
+            raise RuntimeError("Unexpected registry preferences")
+        if (count == 1 and ini.read_bytes() != legacy) or (count == 8 and ini.exists()):
+            raise RuntimeError("INI was changed or created")
+        if (Path(os.environ['LOCALAPPDATA']) / 'DesktopMenace' / 'DesktopMenace.ini').exists():
+            raise RuntimeError("Fallback INI was created")
+print("PASS Win+D desktop integration and registry migration")
