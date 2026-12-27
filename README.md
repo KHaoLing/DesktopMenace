@@ -41,7 +41,7 @@
 所有功能都可以免费使用。如果猫咪让你在切回桌面时笑了一下，欢迎点一颗 ⭐，也可以请作者喝杯咖啡。
 
 <p align="center">
-  <img src="docs/wechat-support.webp" width="340" alt="小黑猫和橘猫陪你给猫加餐 · 微信支付打赏码">
+  <img src="docs/black-cat-pay.png" width="360" alt="金瞳黑猫 · 微信支付打赏码">
   <br>自愿打赏，金额随意。谢谢你喜欢这几只猫！
 </p>
 
