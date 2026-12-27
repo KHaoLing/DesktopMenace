@@ -371,13 +371,15 @@ def check_icon(exe):
     extract.argtypes = [w.LPCWSTR, I, c.POINTER(H), c.POINTER(H), w.UINT]
     extract.restype = w.UINT
     u.DestroyIcon.argtypes = [H]
-    large, small = H(), H()
-    try:
-        if (extract(str(exe.resolve()), 0, c.byref(large), c.byref(small), 1) != 1
-                or not large or not small):
-            raise RuntimeError("Windows could not extract both application icon sizes")
-    finally:
-        for handle in (large, small):
+    for label in ('large', 'small'):
+        handle = H()
+        output = c.byref(handle)
+        try:
+            n = extract(str(exe.resolve()), 0, output if label == 'large' else None,
+                        output if label == 'small' else None, 1)
+            if n != 1 or not handle:
+                raise RuntimeError(f"Cannot extract {label} icon: count={n}, handle={handle.value}")
+        finally:
             if handle:
                 u.DestroyIcon(handle)
     print("PASS Windows shell icon extraction", flush=True)
