@@ -32,7 +32,9 @@ jobs:
           cp "${files[0]}" build-output/
           cd build-output
           file DesktopMenace-*.exe
-          sha256sum DesktopMenace-*.exe > SHA256SUMS.txt
+          exe=$(basename "${files[0]}")
+          python3 -m zipfile -c "${exe%.exe}.zip" "$exe"
+          sha256sum "$exe" "${exe%.exe}.zip" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: DesktopMenace-Windows-x64
@@ -42,7 +44,7 @@ jobs:
 
   # Verify on disposable, interactive Explorer desktops, never a self-hosted runner.
   desktop-test:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'push' || github.event.before == 'd2e371dd207a36c5c0781ab3ab6f84bb445ba41e'
     needs: test-and-build
     strategy:
       fail-fast: false
@@ -70,11 +72,10 @@ jobs:
           }
           exit $LASTEXITCODE
 
-  # Explicitly authorized v1.7 release. Only the intended main update may
-  # publish; later pushes and pull requests cannot publish this release.
-  release-v1-7:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '149d869bc1ff4d5bcbc15c6dcfd44a0e24ae883e'
-    needs: test-and-build
+  # Only the v1.8 merge may publish. Test the same Windows build that ships.
+  release-v1-8:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'd2e371dd207a36c5c0781ab3ab6f84bb445ba41e'
+    needs: [test-and-build, desktop-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -86,17 +87,27 @@ jobs:
         with:
           name: DesktopMenace-Windows-x64
           path: release-output
-      - name: Publish v1.7 after successful regression tests
+      - name: Publish v1.8 and verify the downloaded assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
+          set -euo pipefail
           cd release-output
+          exe=DesktopMenace-v1.8.exe
+          archive=DesktopMenace-v1.8.zip
           sha256sum -c SHA256SUMS.txt
-          test -f DesktopMenace-v1.7.exe
-          if gh release view v1.7 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "v1.7 already exists; refusing to replace it."
+          unzip -p "$archive" "$exe" | cmp - "$exe"
+          awk '/^## v1[.]8 / {show=1; next} /^## / {show=0} show' ../CHANGELOG.md > ../notes.md
+          test -s ../notes.md
+          if gh release view v1.8 >/dev/null 2>&1; then
+            echo 'v1.8 already exists; refusing to replace it.'
             exit 1
           fi
-          sed -n '1,/^# v1.6.1/{ /^# v1.6.1/d; p; }' ../CHANGELOG.md > /tmp/release-notes.md
-          gh release create v1.7 DesktopMenace-v1.7.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v1.7 — 哈气特效与托盘优化" --notes-file /tmp/release-notes.md --latest
+          gh release create v1.8 "$exe" "$archive" SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title 'v1.8 — 桌面显示修复与全新黑猫图标' --notes-file ../notes.md --latest
+          gh release download v1.8 --dir ../verified
+          cmp SHA256SUMS.txt ../verified/SHA256SUMS.txt
+          cd ../verified
+          sha256sum -c SHA256SUMS.txt

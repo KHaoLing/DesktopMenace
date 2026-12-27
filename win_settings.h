@@ -2,92 +2,99 @@
 #include "winmini.h"
 
 namespace platform {
-// Keep writable copies portable. A read-only installation may still supply
-// initial values, with subsequent edits stored in this Windows user's profile.
+// Store all seven fields in one versioned REG_BINARY value. Keep the layout
+// fixed for V1. A failed save must not leave a mix of old and new fields.
+struct Preferences {
+    int count = 1, kind = 0, follow = 1, social = 1, mischief = 30, speed = 1, size = 1;
+};
+static_assert(sizeof(Preferences) == 28, "PreferencesV1 uses seven 32-bit integers");
+
 struct Settings {
-    struct Entry {
-        const W* key;
-        unsigned value;
-    };
-    static constexpr unsigned Capacity = 1024;
-    static constexpr W FileName[] = L"DesktopMenace.ini";
-    W portable[Capacity] = {}, local[Capacity] = {};
-    bool useLocal = false;
+    static constexpr W Name[] = L"PreferencesV1";
+    bool canSave = true;
 
-    void open() {
-        const D n = GetModuleFileNameW(nullptr, portable, Capacity);
-        D dir = n < Capacity ? n : 0;
-        while (dir && portable[dir - 1] != L'\\')
-            --dir;
-        if (!dir || dir + sizeof(FileName) / sizeof(W) > Capacity) {
-            portable[0] = 0; // Never write to a truncated or relative filename.
-        } else {
-            for (unsigned i = 0; i < sizeof(FileName) / sizeof(W); ++i)
-                portable[dir + i] = FileName[i];
-            // OPEN_ALWAYS, no truncation. Test actual file access, including ACLs.
-            H file = CreateFileW(portable, 0x40000000, 7, nullptr, 4, 0x80, nullptr);
-            if (file != (H)(LP)-1) {
-                CloseHandle(file);
-                return;
-            }
+    Preferences load() {
+        H key = nullptr;
+        L status = RegOpenKeyExW(currentUser(), appKey, 0, 1, &key);
+        if (status == 0) {
+            Preferences values;
+            D type = 0, bytes = sizeof(values);
+            status = RegQueryValueExW(key, Name, nullptr, &type, (unsigned char*)&values, &bytes);
+            RegCloseKey(key);
+            if (status == 0 && type == 3 && bytes == sizeof(values))
+                return values;
         }
-        useLocal = true;
-        prepareLocal();
+        // Do not overwrite unreadable preferences (for example, access denied).
+        canSave = status == 2 || status == 0 || status == 234;
+        return legacy();
     }
 
-    bool prepareLocal() {
-        // CSIDL_LOCAL_APPDATA. SHGetFolderPathW returns at most MAX_PATH characters.
-        W dir[260] = {};
-        if (SHGetFolderPathW(nullptr, 0x1c, nullptr, 0, dir) != 0 || !dir[0])
+    bool save(const Preferences& values) const {
+        H key = nullptr;
+        if (!canSave || RegCreateKeyExW(currentUser(), appKey, 0, nullptr, 0, 2, nullptr, &key, nullptr))
             return false;
-        unsigned i = 0;
-        while (dir[i]) {
-            local[i] = dir[i];
-            ++i;
-        }
-        if (local[i - 1] != L'\\')
-            local[i++] = L'\\';
-        for (W ch : L"DesktopMenace")
-            local[i++] = ch;
-        if (!CreateDirectoryW(local, nullptr) && GetLastError() != 183) {
+        L status = RegSetValueExW(key, Name, 0, 3, (const unsigned char*)&values, sizeof(values));
+        RegCloseKey(key);
+        return status == 0;
+    }
+
+  private:
+    static void readIni(const W* path, Preferences& p) {
+        auto read = [path](const W* key, int fallback) {
+            return (int)GetPrivateProfileIntW(L"cat", key, fallback, path);
+        };
+        p.count = read(L"count", p.count);
+        p.kind = read(L"kind", p.kind);
+        p.follow = read(L"follow", p.follow);
+        p.social = read(L"social", p.social);
+        p.mischief = read(L"mischief", p.mischief);
+        p.speed = read(L"speed", p.speed);
+        p.size = read(L"size", p.size);
+    }
+
+    static u64 modified(const W* path) {
+        FileAttributes attrs = {};
+        if (!*path || !GetFileAttributesExW(path, 0, &attrs) || (attrs.flags & 16))
+            return 0;
+        u64 stamp = (u64)attrs.writeHigh << 32 | attrs.writeLow;
+        return stamp ? stamp : 1;
+    }
+
+    static Preferences legacy() {
+        // Never probe by creating files or directories. Old read-only installs
+        // could have both copies, with newer overrides in LocalAppData.
+        static W portable[1024], local[320];
+        constexpr W file[] = L"DesktopMenace.ini";
+        D n = GetModuleFileNameW(nullptr, portable, 1024);
+        if (n >= 1024)
+            n = 0;
+        while (n && portable[n - 1] != L'\\')
+            --n;
+        if (n && n + sizeof(file) / sizeof(W) <= 1024) {
+            for (W ch : file)
+                portable[n++] = ch;
+        } else
+            portable[0] = 0;
+        // SHGetFolderPathW returns at most MAX_PATH characters.
+        if (SHGetFolderPathW(nullptr, 0x1c, nullptr, 0, local) == 0 && *local) {
+            unsigned i = 0;
+            while (local[i])
+                ++i;
+            if (local[i - 1] != L'\\')
+                local[i++] = L'\\';
+            for (W ch : L"DesktopMenace\\DesktopMenace.ini")
+                local[i++] = ch;
+        } else
             local[0] = 0;
-            return false;
-        }
-        local[i - 1] = L'\\';
-        for (W ch : FileName)
-            local[i++] = ch;
-        return true;
-    }
-
-    int read(const W* key, int initial) const {
-        if (*portable)
-            initial = (int)GetPrivateProfileIntW(L"cat", key, initial, portable);
-        if (useLocal && *local)
-            initial = (int)GetPrivateProfileIntW(L"cat", key, initial, local);
-        return initial;
-    }
-
-    template <unsigned N> static bool writeAll(const W* path, const Entry (&entries)[N]) {
-        for (auto& entry : entries) {
-            W number[11] = {};
-            unsigned v = entry.value, i = 10;
-            do {
-                number[--i] = L'0' + v % 10;
-                v /= 10;
-            } while (v);
-            if (!WritePrivateProfileStringW(L"cat", entry.key, number + i, path))
-                return false;
-        }
-        return true;
-    }
-
-    template <unsigned N> bool save(const Entry (&entries)[N]) {
-        if (!useLocal && *portable && writeAll(portable, entries))
-            return true;
-        // Access can change after startup, even halfway through a save.
-        // Retry the entire set and keep using the selected location.
-        useLocal = true;
-        return (*local || prepareLocal()) && writeAll(local, entries);
+        Preferences p;
+        u64 a = modified(portable), b = modified(local);
+        if (a && b > a)
+            readIni(portable, p);
+        if (b)
+            readIni(local, p);
+        if (a && a >= b)
+            readIni(portable, p);
+        return p;
     }
 };
 } // namespace platform

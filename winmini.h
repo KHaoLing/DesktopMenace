@@ -101,13 +101,22 @@ API H CreateMutexW(void*, B, const W*);
 API D GetLastError();
 API D GetCurrentProcessId();
 API B CloseHandle(H);
-API H CreateFileW(const W*, D, D, void*, D, D, H);
-API B CreateDirectoryW(const W*, void*);
+struct FileAttributes {
+    u32 flags, creationLow, creationHigh, accessLow, accessHigh, writeLow, writeHigh, sizeHigh, sizeLow;
+};
+API B GetFileAttributesExW(const W*, I, FileAttributes*);
 API HR SHGetFolderPathW(H, I, H, D, W*);
 API B ILIsEqual(const void*, const void*);
 API void Sleep(D);
 API U GetPrivateProfileIntW(const W*, const W*, I, const W*);
-API B WritePrivateProfileStringW(const W*, const W*, const W*, const W*);
+API L RegOpenKeyExW(H,const W*,D,D,H*);
+API L RegCreateKeyExW(H,const W*,D,W*,D,D,void*,H*,D*);
+API L RegQueryValueExW(H,const W*,D*,D*,unsigned char*,D*);
+API L RegSetValueExW(H,const W*,D,D,const unsigned char*,D);
+API L RegDeleteValueW(H,const W*);
+API L RegCloseKey(H);
+inline H currentUser(){return (H)(LP)-2147483647LL;}
+inline constexpr W appKey[] = L"Software\\DesktopMenace";
 API H LoadLibraryW(const W*);
 API void* GetProcAddress(H, const char*);
 API B FreeLibrary(H);

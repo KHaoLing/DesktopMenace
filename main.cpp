@@ -143,14 +143,11 @@ static void moveIcon(POINT screen, int facing) {
 static void balloon(const W* msg);
 static void save() {
     // Disruptive switches intentionally reset on restart.
-    const platform::Settings::Entry values[] = {{L"count", (U)count},       {L"kind", (U)firstKind},
-                                                {L"follow", (U)follow},     {L"social", (U)social},
-                                                {L"mischief", (U)mischief}, {L"speed", (U)speedMode},
-                                                {L"size", (U)sizePreset}};
+    const platform::Preferences values{count, firstKind, follow, social, mischief, speedMode, sizePreset};
     static bool warned = false;
     if (!settings.save(values) && !warned && !closing) {
         warned = true;
-        balloon(L"无法保存偏好设置。请检查程序目录和当前用户的本地应用数据目录是否可写。");
+        balloon(L"无法将偏好设置保存到当前用户的注册表。本次修改仍然有效。");
     }
 }
 static void state(Cat& c, int s, int ms, int goal = 0) {
@@ -1630,14 +1627,14 @@ extern "C" void start() {
         ExitProcess(0);
     }
     CoInitializeEx(nullptr, 2);
-    settings.open();
-    int want = clamp(settings.read(L"count", 1), 1, MAXCAT);
-    firstKind = clamp(settings.read(L"kind", 0), 0, live::CoatCount - 1);
-    follow = settings.read(L"follow", 1) != 0;
-    social = settings.read(L"social", 1) != 0;
-    mischief = clamp(settings.read(L"mischief", 30), 0, 90);
-    speedMode = clamp(settings.read(L"speed", 1), 0, 2);
-    sizePreset = sizing::normalizePreset(settings.read(L"size", 1));
+    const auto prefs = settings.load();
+    int want = clamp(prefs.count, 1, MAXCAT);
+    firstKind = clamp(prefs.kind, 0, live::CoatCount - 1);
+    follow = prefs.follow != 0;
+    social = prefs.social != 0;
+    mischief = clamp(prefs.mischief, 0, 90);
+    speedMode = clamp(prefs.speed, 0, 2);
+    sizePreset = sizing::normalizePreset(prefs.size);
     H shcore = LoadLibraryW(L"shcore.dll");
     if (shcore)
         monitorDpiFn = (MonitorDpiFn)GetProcAddress(shcore, "GetDpiForMonitor");
@@ -1653,6 +1650,7 @@ extern "C" void start() {
     WC wc = {};
     wc.proc = mainProc;
     wc.inst = inst;
+    wc.icon = LoadIconW(inst, (const W*)101);
     wc.name = L"DM.Control";
     RegisterClassW(&wc);
     wc.proc = catProc;
@@ -1668,7 +1666,7 @@ extern "C" void start() {
     trayIcon = makeTrayIcon();
     ownedTrayIcon = trayIcon != nullptr;
     if (!trayIcon)
-        trayIcon = LoadIconW(nullptr, (const W*)32512);
+        trayIcon = wc.icon ? wc.icon : LoadIconW(nullptr, (const W*)32512);
     tray(0);
     hotPause = RegisterHotKey(mainWin, 1, 1 | 2 | 0x4000, 'P') != 0;
     hotRestore = RegisterHotKey(mainWin, 2, 1 | 2 | 0x4000, 'R') != 0;
